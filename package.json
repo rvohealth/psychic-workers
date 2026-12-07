@@ -69,7 +69,7 @@
     "@koa/etag": "^5.0.2",
     "@koa/router": "^15.7.0",
     "@rvoh/dream": "^2.41.0",
-    "@rvoh/dream-spec-helpers": "^2.4.0",
+    "@rvoh/dream-spec-helpers": "^2.6.0",
     "@rvoh/psychic": "^3.18.1",
     "@rvoh/psychic-spec-helpers": "^3.4.2",
     "@types/koa": "^3.0.3",

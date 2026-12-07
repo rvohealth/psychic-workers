@@ -192,8 +192,8 @@ importers:
         specifier: ^2.41.0
         version: 2.41.0(@types/node@26.6.5)(@types/pg@8.23.1)(commander@14.0.3)(kysely@0.29.7)(pg@8.23.1)(pluralize-esm@9.0.5)(typescript@5.9.3)
       '@rvoh/dream-spec-helpers':
-        specifier: ^2.4.0
-        version: 2.4.0(@types/node@26.6.5)(@types/pg@8.23.1)(pg@8.23.1)
+        specifier: ^2.6.0
+        version: 2.6.0(@types/node@26.6.5)(@types/pg@8.23.1)(pg@8.23.1)(vitest@5.1.2(@types/node@26.6.5)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@rvoh/psychic':
         specifier: ^3.18.1
         version: 3.18.1(@koa/bodyparser@6.1.0(koa@3.2.1))(@koa/cors@5.0.0)(@koa/etag@5.0.2(koa@3.2.1))(@koa/router@15.7.0(koa@3.2.1)(supports-color@10.2.2))(@rvoh/dream@2.41.0(@types/node@26.6.5)(@types/pg@8.23.1)(commander@14.0.3)(kysely@0.29.7)(pg@8.23.1)(pluralize-esm@9.0.5)(typescript@5.9.3))(@types/koa-conditional-get@2.0.4)(@types/koa@3.0.3)(@types/koa__cors@5.0.1)(@types/koa__router@12.0.5)(commander@14.0.3)(dotenv@17.4.2)(koa-conditional-get@3.0.0)(koa@3.2.1)(openapi-typescript@7.13.0(typescript@5.9.3))(pluralize-esm@9.0.5)(typescript@5.9.3)
@@ -742,13 +742,14 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
-  '@rvoh/dream-spec-helpers@2.4.0':
-    resolution: {integrity: sha512-AXVSOnUHnR+lh5QIqWCxLJ0f43JVyZG5LEO4n2sj924uyyKukuNoZoybQNh2cS9Hh9wRurs7A8HRx000DLRVWw==}
+  '@rvoh/dream-spec-helpers@2.6.0':
+    resolution: {integrity: sha512-lXQuOJotRFGZXAVezH4oO0461qJnk1W0t/wNcwMR0gahsy7YuU0L65zq+Jd7ToEBO9YBV47EwweaKh6tClCczQ==}
     engines: {node: '>=24'}
     peerDependencies:
       '@types/node': '*'
       '@types/pg': '*'
       pg: '*'
+      vitest: ^5.0.0
 
   '@rvoh/dream@2.41.0':
     resolution: {integrity: sha512-oREehPhKtYKEjNYtA2hDC5zEQzNeoIT+oaFIwG+tXbr9lcTw2X3b43BpFLWcSqt8oL0843MalHznm8LIrVYsgg==}
@@ -2748,7 +2749,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@rvoh/dream-spec-helpers@2.4.0(@types/node@26.6.5)(@types/pg@8.23.1)(pg@8.23.1)':
+  '@rvoh/dream-spec-helpers@2.6.0(@types/node@26.6.5)(@types/pg@8.23.1)(pg@8.23.1)(vitest@5.1.2(@types/node@26.6.5)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))':
     dependencies:
       '@types/node': 26.6.5
       '@types/pg': 8.23.1
@@ -2756,6 +2757,7 @@ snapshots:
       dotenv: 17.4.2
       pg: 8.23.1
       pluralize-esm: 9.0.5
+      vitest: 5.1.2(@types/node@26.6.5)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
   '@rvoh/dream@2.41.0(@types/node@26.6.5)(@types/pg@8.23.1)(commander@14.0.3)(kysely@0.29.7)(pg@8.23.1)(pluralize-esm@9.0.5)(typescript@5.9.3)':
     dependencies:
