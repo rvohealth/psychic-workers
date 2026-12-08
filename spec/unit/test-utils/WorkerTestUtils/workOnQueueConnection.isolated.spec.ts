@@ -25,9 +25,11 @@ function newRedis(db: number) {
 }
 
 /**
- * `WorkerTestUtils` works the `background` singleton, which connects once per
- * spec file — in the setup hook's first `beforeEach`, from whatever background
- * options the workers app holds at that moment. This file connects it first,
+ * `WorkerTestUtils` works the `background` singleton, which builds its queues
+ * once per process — in the setup hook's first `beforeEach`, from whatever
+ * background options the workers app holds at that moment. This file is named
+ * `*.isolated.spec.ts` so it runs in a process of its own (the unit-isolated
+ * project in `spec/unit/vite.config.ts`), and connects the singleton first,
  * in `beforeAll`, with every queue on a Redis database other than the default
  * 0, so a test worker that does not use the queue's own connection cannot see
  * the job.

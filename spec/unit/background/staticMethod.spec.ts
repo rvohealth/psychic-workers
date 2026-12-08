@@ -71,7 +71,9 @@ describe('background (app singleton)', () => {
         const workersApp = PsychicAppWorkers.getOrFail()
         workersApp.set('testInvocation', originalTestInvocation)
 
-        process.env.WORKER_COUNT = originalWorkerCount
+        // assigning undefined to process.env stores the string 'undefined'
+        if (originalWorkerCount === undefined) delete process.env.WORKER_COUNT
+        else process.env.WORKER_COUNT = originalWorkerCount
       })
 
       context('default priority', () => {
@@ -164,7 +166,9 @@ describe('background (app singleton)', () => {
         const workersApp = PsychicAppWorkers.getOrFail()
         workersApp.set('testInvocation', originalTestInvocation)
 
-        process.env.WORKER_COUNT = originalWorkerCount
+        // assigning undefined to process.env stores the string 'undefined'
+        if (originalWorkerCount === undefined) delete process.env.WORKER_COUNT
+        else process.env.WORKER_COUNT = originalWorkerCount
       })
 
       it('sets the delay in milliseconds', async () => {

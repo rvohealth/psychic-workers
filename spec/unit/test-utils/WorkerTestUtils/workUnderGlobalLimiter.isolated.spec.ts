@@ -13,9 +13,11 @@ import initializePsychicApp from '../../../../test-app/src/cli/helpers/initializ
 const PAUSE_QUEUE_FOR_SECONDS = 5
 
 /**
- * `WorkerTestUtils` works the `background` singleton, which connects once per
- * spec file — in the setup hook's first `beforeEach`, from whatever background
- * options the workers app holds at that moment. This file connects it first,
+ * `WorkerTestUtils` works the `background` singleton, which builds its queues
+ * once per process — in the setup hook's first `beforeEach`, from whatever
+ * background options the workers app holds at that moment. This file is named
+ * `*.isolated.spec.ts` so it runs in a process of its own (the unit-isolated
+ * project in `spec/unit/vite.config.ts`), and connects the singleton first,
  * in `beforeAll`, with a global `defaultBullMQWorkerOptions.limiter` added to
  * the test app's configuration, so the default workstream's workers carry a
  * `limiter` and a default-queue job may signal `RateLimitedPsychicJob`.

@@ -56,6 +56,10 @@ describe('Background#work process event handling', () => {
     })
 
     context('when graceful shutdown hangs', () => {
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
       it('exits with code 1 once the shutdown timeout elapses', async () => {
         vi.useFakeTimers()
         vi.spyOn(backgroundInstance, 'shutdown').mockImplementation(() => new Promise(() => {}))
@@ -64,7 +68,6 @@ describe('Background#work process event handling', () => {
 
         await vi.advanceTimersByTimeAsync(Background.SHUTDOWN_TIMEOUT_MS)
         expect(exitSpy).toHaveBeenCalledWith(1)
-        vi.useRealTimers()
       })
     })
 
@@ -114,6 +117,10 @@ describe('Background#work process event handling', () => {
       })
 
       context('when graceful shutdown hangs', () => {
+        afterEach(() => {
+          vi.useRealTimers()
+        })
+
         it('exits with code 1 once the shutdown timeout elapses', async () => {
           vi.useFakeTimers()
           vi.spyOn(backgroundInstance, 'shutdown').mockImplementation(() => new Promise(() => {}))
@@ -122,7 +129,6 @@ describe('Background#work process event handling', () => {
 
           await vi.advanceTimersByTimeAsync(Background.SHUTDOWN_TIMEOUT_MS)
           expect(exitSpy).toHaveBeenCalledWith(1)
-          vi.useRealTimers()
         })
       })
     })

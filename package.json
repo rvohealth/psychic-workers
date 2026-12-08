@@ -69,7 +69,7 @@
     "@koa/etag": "^5.0.2",
     "@koa/router": "^15.7.0",
     "@rvoh/dream": "^2.41.0",
-    "@rvoh/dream-spec-helpers": "^2.4.0",
+    "@rvoh/dream-spec-helpers": "^2.6.0",
     "@rvoh/psychic": "^3.18.1",
     "@rvoh/psychic-spec-helpers": "^3.4.2",
     "@types/koa": "^3.0.3",
@@ -82,6 +82,7 @@
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "@typescript-eslint/parser": "^8.72.0",
+    "@vitest/eslint-plugin": "^1.6.28",
     "bullmq": "^6.7.4",
     "eslint": "^10.13.0",
     "ioredis": "^6.0.0",
@@ -102,7 +103,7 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.72.0",
     "vite": "^8.3.5",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.14.0+sha512.c18ba6d87993d3d164cb5e8948f32b2c06ee854487e06cd8d86781342fb3e5bb4634367034711e86802baa9c37bea906ce1929ad08d70884c97d801df13389a6",
   "dependencies": {
