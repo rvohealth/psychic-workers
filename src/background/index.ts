@@ -1082,26 +1082,34 @@ export class Background {
 
     const groupConfig = this.groupIdToGroupConfig(groupId)
 
-    // BullMQ Pro group priority, ignored by open-source BullMQ, which orders this job's
-    // group against the queue's other groups alongside (not instead of) the job priority
-    // below — unverified against an installed Pro build. Open-source `JobsOptions` does
-    // not declare `group`, so without this annotation TypeScript checks nothing about the
-    // key or its body at the `add` call: spread properties escape excess-property checking.
-    const proGroupOption: { group: { id: string; priority: number } } | Record<string, never> = groupConfig
-      ? { group: { ...groupConfig, priority: priorityNumber } }
-      : {}
+    // Open-source `JobsOptions` does not declare `group`, so without this annotation
+    // TypeScript checks nothing about the key or its body at the `add` call: spread
+    // properties escape excess-property checking.
+    const priorityOptions: { priority?: number; group?: { id: string; priority: number } } = {}
 
-    await queueInstance.add(jobType, jobData, {
-      ...jobOptions,
+    // BullMQ Pro's group and group priority: the priority of this job among the other jobs
+    // of its group. Open-source BullMQ stores the key and never schedules on it.
+    if (groupConfig) priorityOptions.group = { ...groupConfig, priority: priorityNumber }
 
-      // open-source BullMQ's job priority, and the only priority it reads. Written on
-      // every job, grouped or not: without Pro the `group` key spread in below is stored
-      // but never scheduled on, so a priority living only inside it would do nothing —
-      // and every named workstream job carries a group id (see `jobConfigToGroupId`).
-      priority: priorityNumber,
+    // The job priority, and the only priority open-source BullMQ reads, so there it is
+    // written on every job, grouped or not: a priority living only inside `group` would do
+    // nothing, and every named workstream job carries a group id (see
+    // `jobConfigToGroupId`). BullMQ Pro refuses a job that carries both a priority and a
+    // group ("Priority and Group options can not be used together. Try group.priority
+    // option") before it writes anything to Redis, so on a Pro queue a grouped job's
+    // priority travels inside its group alone.
+    if (!groupConfig || !this.isBullMQProQueue(queueInstance)) priorityOptions.priority = priorityNumber
 
-      ...proGroupOption,
-    })
+    await queueInstance.add(jobType, jobData, { ...jobOptions, ...priorityOptions })
+  }
+
+  /**
+   * Whether a queue is BullMQ Pro's `QueuePro`, or a subclass of it. This package does not
+   * depend on BullMQ Pro, so it cannot ask `instanceof QueuePro`: it recognizes the queue
+   * by `getGroups`, part of the group API that only a Pro queue has.
+   */
+  private isBullMQProQueue(queue: Queue): boolean {
+    return typeof (queue as unknown as { getGroups?: unknown }).getGroups === 'function'
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
