@@ -276,6 +276,13 @@ interface PsychicBackgroundSharedOptions {
    * If using BullMQ, these can be omitted. However, if you are using
    * BullMQ Pro, you will need to provide the Queue and Worker
    * classes custom from them.
+   *
+   * A provided Queue is treated as BullMQ Pro's when it has `getGroups`, part
+   * of the group API that only `QueuePro` and its subclasses have. On such a
+   * queue, a job that carries a group id (every job on a named workstream, and
+   * any job given a `groupId`) is added with its priority inside `group`
+   * alone, since BullMQ Pro refuses a job that carries both a top-level
+   * `priority` and a `group`.
    */
   providers?: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
