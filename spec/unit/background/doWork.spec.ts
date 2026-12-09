@@ -1,5 +1,5 @@
 import { Job } from 'bullmq'
-import background, { Background } from '../../../src/background/index.js'
+import background from '../../../src/background/index.js'
 import NoClassForSpecifiedGlobalName from '../../../src/error/background/NoClassForSpecifiedGlobalName.js'
 import RateLimitedPsychicJob from '../../../src/error/background/RateLimitedPsychicJob.js'
 import { BackgroundJobData, JobTypes } from '../../../src/types/background.js'
@@ -9,9 +9,10 @@ import DummyService from '../../../test-app/src/app/services/DummyService.js'
 
 describe('background (app singleton)', () => {
   describe('.doWork', () => {
+    // carried by the app's default queue, as an inline job is: a queue built
+    // here would open a Redis connection per example that nothing closes
     function buildJob(jobType: JobTypes, jobData: BackgroundJobData) {
-      const queue = new Background.Queue('TestQueue', { connection: {} })
-      return new Job(queue, jobType, jobData, {})
+      return new Job(background.queues[0]!, jobType, jobData, {})
     }
 
     context('BackgroundJobQueueStaticJob', () => {

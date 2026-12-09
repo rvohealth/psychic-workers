@@ -1034,27 +1034,30 @@ export class Background {
 
     const workersApp = PsychicAppWorkers.getOrFail()
 
+    // only an instance that never connected has no queue here: `connect()` either
+    // builds the default queue or throws, and `queueInstance` throws for a named
+    // queue it cannot find
+    if (!queueInstance) throw new Error(`missing queue: ${jobConfig?.queue?.toString() || 'N/A'}`)
+
     // in test environments, this block will short-circuit adding to the queue,
     // causing the job to immediately invoke instead. This behavior can be bypassed
     // by setting `testInvocation=manual` in the workers config.
     if (EnvInternal.isTest && workersApp.testInvocation === 'automatic') {
-      const queue = new Background.Queue('TestQueue', { connection: {} })
-      const job = new Job(queue, jobType, jobData, {})
+      // the job is carried by the queue it would have been added to, as a
+      // worker's job is. Building a queue here instead would open a Redis
+      // connection for every job run inline, in a process spec files share.
+      const job = new Job(queueInstance, jobType, jobData, {})
 
       try {
         await this.doWork(job)
       } catch (err) {
-        // the job's real queue (not the throwaway TestQueue) decides whether a
-        // RateLimitedPsychicJob is a usable signal or a misconfiguration, exactly
-        // as the worker would in production
-        throw (queueInstance && this.misconfiguredRateLimitSignal(err, queueInstance)) || err
+        // the job's queue decides whether a RateLimitedPsychicJob is a usable
+        // signal or a misconfiguration, exactly as the worker would in production
+        throw this.misconfiguredRateLimitSignal(err, queueInstance) || err
       }
 
       return
-      //
     }
-
-    if (!queueInstance) throw new Error(`missing queue: ${jobConfig?.queue?.toString() || 'N/A'}`)
 
     const jobOptions: Partial<JobsOptions> = {}
 

@@ -149,14 +149,17 @@ describe('Background#queueInstance routing in native BullMQ mode', () => {
     })
 
     it('invokes the job immediately instead of adding it to the routed queue', async () => {
+      const classRunInBG = vi.spyOn(DummyService, 'classRunInBG').mockResolvedValue(undefined)
+      const queuesBuiltByConnect = bullmq.queues.length
+
       await background({ queue: 'alpha' })
 
       expect(queueNamed('alpha').adds.length).toEqual(0)
-      // `_addToQueue` builds a throwaway queue named `TestQueue` (the literal is
-      // owned by src/background/index.ts) to construct the Job it invokes
-      // directly, and `bullmq.queues` filters it back out
-      expect(bullmq.allQueues.map(queue => queue.queueName)).toContain('TestQueue')
-      expect(bullmq.queues.map(queue => queue.queueName)).not.toContain('TestQueue')
+      // the Job the method is handed is carried by the routed queue itself, and
+      // no queue is built to run it
+      const job = classRunInBG.mock.calls[0]!.at(-1) as unknown as { queue: unknown }
+      expect(job.queue).toBe(queueNamed('alpha'))
+      expect(bullmq.queues).toHaveLength(queuesBuiltByConnect)
     })
 
     it('raises for an unrecognized queue name before short-circuiting job invocation', async () => {

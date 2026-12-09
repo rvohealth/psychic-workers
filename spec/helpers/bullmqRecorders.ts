@@ -33,8 +33,8 @@ export interface RecordingQueue {
   /**
    * BullMQ's `Job` constructor binds `toKey` off the queue it is handed and
    * builds a `Scripts` instance from the queue's `keys`, so the recorder needs
-   * both to stand in for the throwaway `TestQueue` that `Background#_addToQueue`
-   * constructs when it short-circuits job invocation in test mode. Nothing ever
+   * both: `Background#_addToQueue` hands the job's own queue to the Job it
+   * builds when it short-circuits job invocation in test mode. Nothing ever
    * reaches Redis: the Job is only used to carry job data into `doWork`.
    */
   keys: Record<string, string>
@@ -78,30 +78,15 @@ export interface BullMQRecorders {
     workerOptions: Record<string, unknown>,
   ) => RecordingWorker
 
-  /**
-   * every queue constructed during the current example, excluding the throwaway
-   * `TestQueue` that `Background#_addToQueue` builds when it short-circuits job
-   * invocation in test mode. The name is owned by `src/background/index.ts`
-   * (`new Background.Queue('TestQueue', ...)`) and is not exported, so it is
-   * duplicated here.
-   */
+  /** every queue constructed during the current example */
   readonly queues: RecordingQueue[]
-
-  /** every queue constructed during the current example, `TestQueue` included */
-  readonly allQueues: RecordingQueue[]
 
   /** every worker constructed during the current example */
   readonly workers: RecordingWorker[]
 }
 
-/**
- * the queue name `Background#_addToQueue` uses for the throwaway queue it
- * builds to construct a Job when short-circuiting job invocation in test mode
- */
-const TEST_QUEUE_NAME = 'TestQueue'
-
 export function installBullMQRecorders(): BullMQRecorders {
-  const allQueues: RecordingQueue[] = []
+  const queues: RecordingQueue[] = []
   const workers: RecordingWorker[] = []
 
   class QueueRecorder implements RecordingQueue {
@@ -114,7 +99,7 @@ export function installBullMQRecorders(): BullMQRecorders {
       public queueName: string,
       public queueOptions: Record<string, unknown>,
     ) {
-      allQueues.push(this)
+      queues.push(this)
     }
 
     public get name() {
@@ -168,7 +153,7 @@ export function installBullMQRecorders(): BullMQRecorders {
   }
 
   beforeEach(() => {
-    allQueues.length = 0
+    queues.length = 0
     workers.length = 0
 
     vi.spyOn(Background, 'Queue', 'get').mockReturnValue(QueueRecorder as unknown as typeof Queue)
@@ -180,11 +165,7 @@ export function installBullMQRecorders(): BullMQRecorders {
     Worker: WorkerRecorder,
 
     get queues() {
-      return allQueues.filter(queue => queue.queueName !== TEST_QUEUE_NAME)
-    },
-
-    get allQueues() {
-      return allQueues
+      return queues
     },
 
     get workers() {
