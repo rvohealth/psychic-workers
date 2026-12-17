@@ -72,6 +72,10 @@ describe('job.signal', () => {
 
     backgroundInstance = new Background()
     backgroundInstance.connect({ activateWorkers: true })
+    // a quick example closes its workers in afterEach; on BullMQ 5 + ioredis 5,
+    // closing a worker whose connections are still being set up leaks an
+    // unhandled 'Connection is closed' rejection, so start from ready workers
+    await Promise.all(backgroundInstance.workers.map(worker => worker.waitUntilReady()))
   })
 
   afterEach(async () => {
