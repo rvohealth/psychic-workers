@@ -1,8 +1,6 @@
 import { DreamColumn, DreamSerializers } from '@rvoh/dream/types'
 import { Job } from 'bullmq'
-import * as fs from 'node:fs/promises'
-import * as path from 'node:path'
-import PsychicAppWorkers from '../../../../src/psychic-app-workers/index.js'
+import { PsychicJob } from '../../../../src/package-exports/types.js'
 import { BackgroundJobConfig } from '../../../../src/types/background.js'
 import ApplicationBackgroundedModel from './ApplicationBackgroundedModel.js'
 
@@ -16,29 +14,18 @@ export default class User extends ApplicationBackgroundedModel {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public async instanceRunInBG(arg: any, job: Job) {
+  public async instanceRunInBG(arg: any, job: PsychicJob) {
     await this.instanceMethodToTest(arg, job)
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public async instanceMethodToTest(b: any, job: Job) {
-    const psychicWorkersApp = PsychicAppWorkers.getOrFail()
-    await fs.writeFile(path.join(psychicWorkersApp.psychicApp.apiRoot, 'spec', 'tmp.txt'), `${b},${job.name}`)
-  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any
+  public async instanceMethodToTest(b: any, job: Job) {}
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public static async classRunInBG(arg: any) {
-    const psychicWorkersApp = PsychicAppWorkers.getOrFail()
-    await fs.writeFile(path.join(psychicWorkersApp.psychicApp.apiRoot, 'spec', 'tmp.txt'), `${arg}`)
-  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any
+  public static async classRunInBG(arg: any) {}
 
-  public static async classRunInBGWithJobArg(arg: 'bottlearum', job: Job) {
-    const psychicWorkersApp = PsychicAppWorkers.getOrFail()
-    await fs.writeFile(
-      path.join(psychicWorkersApp.psychicApp.apiRoot, 'spec', 'tmp.txt'),
-      `${arg},${job.name}`,
-    )
-  }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  public static async classRunInBGWithJobArg(arg: 'bottlearum', job: PsychicJob) {}
 
   public get serializers(): DreamSerializers<User> {
     return {

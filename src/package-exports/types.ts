@@ -7,4 +7,8 @@ export {
   type RedisOrRedisClusterConnection,
   type TransitionalPsychicBackgroundSimpleOptions,
 } from '../psychic-app-workers/index.js'
-export { type BackgroundJobConfig, type BackgroundQueuePriority } from '../types/background.js'
+export {
+  type BackgroundJobConfig,
+  type BackgroundQueuePriority,
+  type PsychicJob,
+} from '../types/background.js'

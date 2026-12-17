@@ -6,6 +6,8 @@ import { distinctQueueConnections } from '../background/helpers/backgroundQueues
 import waitForClusterQueueConnectionsReady from '../background/helpers/waitForClusterQueueConnectionsReady.js'
 import ASTWorkersSchemaBuilder from '../cli/ASTWorkersSchemaBuilder.js'
 import PsychicTypesDeprecation from '../cli/PsychicTypesDeprecation.js'
+import { SHUTDOWN_CLEANUP_RESERVE_MS } from '../background/helpers/shutdownTimings.js'
+import ShutdownTimeoutTooShort from '../error/background/ShutdownTimeoutTooShort.js'
 import { PsychicBackgroundOptions } from '../types/background.js'
 import { cachePsychicWorkersApp, getCachedPsychicWorkersAppOrFail } from './cache.js'
 
@@ -103,6 +105,69 @@ export default class PsychicAppWorkers {
   }
   private _bypassDeprecationChecks: boolean = false
 
+  /**
+   * The total time, in milliseconds, a worker process takes to shut down on
+   * SIGTERM, SIGINT or a fatal error. Defaults to 15000. Set it with
+   * `workersApp.set('shutdownTimeoutMs', 25000)`.
+   *
+   * Running jobs get all of it but the last 5 seconds, which are kept back
+   * for cleanup, so a total of at least 5001 is required. The shutdown runs in
+   * this order (see {@link PsychicAppWorkers.on}):
+   *
+   * 1. every worker stops taking new jobs, all at once
+   * 2. running jobs are given until 5 seconds before the total to finish
+   * 3. a job still running then is moved back to its queue, delayed until
+   *    5 seconds after the total, and told to stop through its `job.signal`.
+   *    It uses none of its attempts and never stalls; whatever it does after
+   *    that is ignored, and the next worker to pick it up once the delay is
+   *    over runs it again from the start. The delay keeps a second copy from
+   *    starting while this process may still be running the first, unless
+   *    this process's event loop is blocked past the total for longer than
+   *    the delay (as by a job that ignores the signal and runs a long
+   *    synchronous step) or the host that picks it up has a clock that far
+   *    ahead
+   * 4. the `workers:shutdown` hooks run, then the Redis connections are quit,
+   *    then the database connections are closed, and the process exits 0
+   *
+   * If cleanup runs past the total, or Redis cannot be reached during it, the
+   * process exits 1 instead.
+   *
+   * After a crash (an uncaught exception or unhandled rejection, which
+   * Psychic's handlers catch) the shutdown runs the same way and exits 1,
+   * except at step 3: a job still running then may be the one that crashed
+   * the process, so it is told to stop through its `job.signal` and failed
+   * with an ordinary Error ("the worker process crashed while this job was
+   * running"). That uses one of its attempts, and BullMQ retries it per the
+   * job's `attempts` and `backoff`, so a job that keeps crashing its worker
+   * ends failed once its attempts are used rather than being handed back for
+   * good. BullMQ's default is a single attempt, which fails it at once. Every
+   * job still running at that point is failed the same way, since which one
+   * crashed the process cannot be told. Unlike step 3's hand-back, nothing
+   * holds the retry back until this process has exited: BullMQ makes it
+   * runnable once its backoff has passed, at once with no backoff (BullMQ's
+   * default), while this process may run for up to the last 5 seconds of the
+   * total (longer if its event loop is blocked past the total). So a job
+   * with attempts left that ignores its `job.signal` and has a backoff of
+   * 5 seconds or less can briefly run on another worker while this process
+   * still runs its copy. Checking `job.signal` at safe points, or a backoff
+   * longer than 5 seconds, avoids it. A shutdown begun by SIGTERM or SIGINT
+   * is unaffected.
+   *
+   * Your platform's kill timer must be longer than the total, or the platform
+   * kills the process before it can finish: Kubernetes
+   * (`terminationGracePeriodSeconds`), ECS (`stopTimeout`) and Heroku all
+   * default to 30 seconds, and `docker stop` to 10. Under pm2, raise
+   * `kill_timeout` above the total: pm2's default sends SIGKILL 1.6 seconds
+   * after asking the process to stop. With the default total
+   * of 15000, a job still running about 10 seconds into a shutdown is moved
+   * back to its queue and starts over; raise the total, and the platform's
+   * kill timer with it, to give long jobs more time.
+   */
+  public get shutdownTimeoutMs() {
+    return this._shutdownTimeoutMs
+  }
+  private _shutdownTimeoutMs: number = 15000
+
   private _hooks: PsychicWorkersAppHooks = {
     workerShutdown: [],
   }
@@ -110,6 +175,32 @@ export default class PsychicAppWorkers {
     return this._hooks
   }
 
+  /**
+   * Registers a hook.
+   *
+   * `'workers:shutdown'` hooks run when a worker process shuts down (on
+   * SIGTERM, SIGINT or a fatal error), after every worker has stopped taking
+   * jobs and every running job has either finished or, at the drain deadline
+   * 5 seconds before {@link PsychicAppWorkers.shutdownTimeoutMs}, been moved
+   * back to its queue and told to stop through its `job.signal`. So a hook can
+   * release clients the jobs used without pulling them out from under a job
+   * still using them, and can still use the queues: the Redis connections are
+   * quit after the hooks, and the database connections closed after that.
+   *
+   * Hooks share the last 5 seconds of the total with quitting Redis and
+   * closing the database. A hook still running when the total is reached is
+   * cut off, and the process exits 1. None of this happens if the platform
+   * kills the process first, so its kill timer must be longer than the total
+   * (30 seconds by default on Kubernetes, ECS and Heroku; under pm2, raise
+   * `kill_timeout`, which defaults to 1.6 seconds).
+   *
+   * After a crash (an uncaught exception or unhandled rejection) the hooks run
+   * in the same place, but a job still running at the drain deadline has been
+   * told to stop and failed, using one attempt, rather than moved back to its
+   * queue, so its retry, if it has attempts left, may already be running on
+   * another worker while the hooks run: see
+   * {@link PsychicAppWorkers.shutdownTimeoutMs}.
+   */
   public on<T extends PsychicWorkersHookEventType>(
     hookEventType: T,
     cb: T extends 'workers:shutdown' ? () => void | Promise<void> : never,
@@ -132,7 +223,9 @@ export default class PsychicAppWorkers {
         ? PsychicWorkersAppTestInvocationType
         : Opt extends 'bypassDeprecationChecks'
           ? boolean
-          : unknown,
+          : Opt extends 'shutdownTimeoutMs'
+            ? number
+            : unknown,
   ) {
     switch (option) {
       case 'background':
@@ -156,6 +249,14 @@ export default class PsychicAppWorkers {
         this._bypassDeprecationChecks = value as boolean
         break
 
+      case 'shutdownTimeoutMs': {
+        const totalMs = value as number
+        if (!Number.isSafeInteger(totalMs) || totalMs <= SHUTDOWN_CLEANUP_RESERVE_MS)
+          throw new ShutdownTimeoutTooShort(totalMs, SHUTDOWN_CLEANUP_RESERVE_MS)
+        this._shutdownTimeoutMs = totalMs
+        break
+      }
+
       default:
         throw new Error(`Unhandled option type passed to PsychicWorkersApp#set: ${option}`)
     }
@@ -167,7 +268,8 @@ export interface PsychicWorkersTypeSync {
   queueGroupMap: Record<string, string[]>
 }
 
-export type PsychicWorkersAppOption = 'background' | 'testInvocation' | 'bypassDeprecationChecks'
+export type PsychicWorkersAppOption =
+  'background' | 'testInvocation' | 'bypassDeprecationChecks' | 'shutdownTimeoutMs'
 
 export type PsychicWorkersAppTestInvocationType = 'automatic' | 'manual'
 

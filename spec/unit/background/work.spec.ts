@@ -66,13 +66,21 @@ describe('Background#work process event handling', () => {
 
         handlers['uncaughtException']!(new Error('uncaught exception'))
 
-        await vi.advanceTimersByTimeAsync(Background.SHUTDOWN_TIMEOUT_MS)
+        await vi.advanceTimersByTimeAsync(PsychicAppWorkers.getOrFail().shutdownTimeoutMs)
         expect(exitSpy).toHaveBeenCalledWith(1)
       })
     })
 
     context('when a second fatal error arrives during cleanup', () => {
+      // shutdown never settles here, so the first fatal error leaves the shutdown
+      // timer pending; with real timers it would fire 15s later and call
+      // process.exit(1) inside whichever spec file is running then
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
       it('exits immediately with code 1', async () => {
+        vi.useFakeTimers()
         vi.spyOn(backgroundInstance, 'shutdown').mockImplementation(() => new Promise(() => {}))
 
         handlers['uncaughtException']!(new Error('first fatal error'))
@@ -127,7 +135,7 @@ describe('Background#work process event handling', () => {
 
           handlers[signal]!()
 
-          await vi.advanceTimersByTimeAsync(Background.SHUTDOWN_TIMEOUT_MS)
+          await vi.advanceTimersByTimeAsync(PsychicAppWorkers.getOrFail().shutdownTimeoutMs)
           expect(exitSpy).toHaveBeenCalledWith(1)
         })
       })

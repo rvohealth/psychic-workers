@@ -2,7 +2,6 @@ import { Dream, DreamApp } from '@rvoh/dream'
 import { provideDreamViteMatchers, truncate } from '@rvoh/dream-spec-helpers'
 import { background } from '../../../src/package-exports/index.js'
 import initializePsychicApp from '../../../test-app/src/cli/helpers/initializePsychicApp.js'
-import rmTmpFile from '../../helpers/rmTmpFile.js'
 
 provideDreamViteMatchers(Dream)
 
@@ -20,12 +19,6 @@ beforeEach(async () => {
   await initializePsychicApp()
 
   background.connect()
-
-  try {
-    await rmTmpFile()
-  } catch {
-    // noop
-  }
 
   await truncate(DreamApp)
 })
