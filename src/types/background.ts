@@ -45,12 +45,13 @@ export interface BackgroundJobData {
  * that delay drives.
  *
  * Calling a delayed background method repeatedly with the same `jobId`
- * collapses those calls into a **single execution**. Each call slides the
- * pending job's fire time further out, and the job runs once, after the last
- * call, when the delay has finally elapsed without another call arriving.
+ * collapses those calls, usually into one run. Each call slides the pending
+ * job's fire time further out, and the job runs after the last call, when the
+ * delay has finally elapsed without another call arriving. A burst can still
+ * produce more than one run: {@link DelayedJobOpts.jobId} says when.
  *
  * ```ts
- * // ten calls in quick succession; the report is generated once,
+ * // ten calls in quick succession; usually one report, generated
  * // ten seconds after the last of them
  * await Report.backgroundWith({ delay: { seconds: 10, jobId: `report-${user.id}` } }, 'generate', user.id)
  * ```
@@ -63,9 +64,28 @@ export interface BackgroundJobData {
 export type DelayedJobOpts = AtLeastOneDelayedJobDuration & {
   /**
    * a **deduplication key**, which debounces repeated calls: calls carrying the
-   * same `jobId` collapse into a single execution, which runs once the delay
-   * has elapsed without another call arriving. The window runs from the last
-   * call, not the first, so a burst is collapsed however long it lasts.
+   * same `jobId` are collapsed, usually into one run, which happens once the
+   * delay has elapsed without another call arriving. The window runs from the
+   * last call, not the first, so a burst is collapsed however long it lasts.
+   *
+   * A burst produces more than one run when:
+   *
+   * - **a call arrives in the final second of the window.** The deduplication
+   *   key expires one second before the pending job fires, so a call landing
+   *   in that last second is not collapsed: it enqueues a second job, and the
+   *   burst produces two runs. A caller whose calls keep landing in that last
+   *   second gets no debounce at all, one run per call. That second does not
+   *   grow with the delay, so a longer delay makes this rarer.
+   * - **promotion of delayed jobs stalls**, because the queue is rate limited,
+   *   paused or saturated, or no worker is running. The key expires while the
+   *   pending job waits, and each further call adds its own delayed job for as
+   *   long as the stall lasts, so the burst produces extra runs.
+   * - **specs run jobs inline.** Under `testInvocation: 'automatic'` (the
+   *   default) every call runs the method immediately, so ten calls are ten
+   *   runs.
+   *
+   * Each of these adds runs rather than losing one, so write a debounced method
+   * to be safe to run twice.
    *
    * Despite the name, this is not the BullMQ job id of the enqueued job, and
    * `queue.getJob(jobId)` will not resolve the debounced job through it. BullMQ
@@ -130,11 +150,12 @@ export interface BackgroundWithOpts {
    * `minutes`, `hours` or `days`.
    *
    * Adding a `jobId` turns the delay into a **debounce**: repeated calls
-   * carrying the same `jobId` collapse into a single execution, which runs
-   * once the delay has elapsed without another call arriving. `jobId` is a
-   * deduplication key rather than a BullMQ job id.
+   * carrying the same `jobId` are collapsed, usually into one run, which
+   * happens once the delay has elapsed without another call arriving. `jobId`
+   * is a deduplication key rather than a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}.
+   * See {@link DelayedJobOpts.jobId}, including when a burst produces more than
+   * one run.
    */
   delay?: DelayedJobOpts
 

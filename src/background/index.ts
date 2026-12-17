@@ -70,8 +70,9 @@ const DEFAULT_CONCURRENCY = 10
  * silently degenerates to a 1ms key. Refusing below the floor is deliberate, in
  * preference to silently raising the delay or debouncing nothing.
  *
- * Three consequences of the margin, all verified against BullMQ's Lua and
- * stated nowhere else:
+ * Three consequences of the margin, all verified against BullMQ's Lua. The
+ * first and third are also stated for callers, in the `DelayedJobOpts.jobId`
+ * TSDoc (src/types/background.ts); keep the two in step:
  *
  * - The last `DEBOUNCE_KEY_MARGIN_MS` of every window debounces nothing,
  *   because the key dies before the job fires. At the floor that dead band is
