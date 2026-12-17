@@ -132,10 +132,25 @@ export default class PsychicAppWorkers {
    * If cleanup runs past the total, or Redis cannot be reached during it, the
    * process exits 1 instead.
    *
+   * After a crash (an uncaught exception or unhandled rejection, which
+   * Psychic's handlers catch) the shutdown runs the same way and exits 1,
+   * except at step 3: a job still running then may be the one that crashed
+   * the process, so it is told to stop through its `job.signal` and failed
+   * with an ordinary Error ("the worker process crashed while this job was
+   * running"). That uses one of its attempts, and BullMQ retries it per the
+   * job's `attempts` and `backoff`, so a job that keeps crashing its worker
+   * ends failed once its attempts are used rather than being handed back for
+   * good. BullMQ's default is a single attempt, which fails it at once. Every
+   * job still running at that point is failed the same way, since which one
+   * crashed the process cannot be told, and with no backoff a retry can start
+   * on another worker while this process is still exiting.
+   *
    * Your platform's kill timer must be longer than the total, or the platform
    * kills the process before it can finish: Kubernetes
    * (`terminationGracePeriodSeconds`), ECS (`stopTimeout`) and Heroku all
-   * default to 30 seconds, and `docker stop` to 10. With the default total
+   * default to 30 seconds, and `docker stop` to 10. Under pm2, raise
+   * `kill_timeout` above the total: pm2's default sends SIGKILL 1.6 seconds
+   * after asking the process to stop. With the default total
    * of 15000, a job still running about 10 seconds into a shutdown is moved
    * back to its queue and starts over; raise the total, and the platform's
    * kill timer with it, to give long jobs more time.
@@ -168,7 +183,13 @@ export default class PsychicAppWorkers {
    * closing the database. A hook still running when the total is reached is
    * cut off, and the process exits 1. None of this happens if the platform
    * kills the process first, so its kill timer must be longer than the total
-   * (30 seconds by default on Kubernetes, ECS and Heroku).
+   * (30 seconds by default on Kubernetes, ECS and Heroku; under pm2, raise
+   * `kill_timeout`, which defaults to 1.6 seconds).
+   *
+   * After a crash (an uncaught exception or unhandled rejection) the hooks run
+   * in the same place, but a job still running at the drain deadline has been
+   * told to stop and failed, using one attempt, rather than moved back to its
+   * queue: see {@link PsychicAppWorkers.shutdownTimeoutMs}.
    */
   public on<T extends PsychicWorkersHookEventType>(
     hookEventType: T,

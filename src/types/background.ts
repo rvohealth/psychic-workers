@@ -184,13 +184,21 @@ export type PsychicJob<J extends Job = Job> = J & {
    * that delay can still be started again on another worker while this copy
    * runs.
    *
+   * When a crash started the shutdown (an uncaught exception or unhandled
+   * rejection, which psychic-workers' handlers catch), a job still running at
+   * that point may be the one that crashed the process, so it is not moved
+   * back: its signal is aborted and it is failed with an ordinary Error ("the
+   * worker process crashed while this job was running"), using one of its
+   * attempts, and BullMQ retries it per its `attempts` and `backoff`. What it
+   * returns or throws after the abort is still ignored.
+   *
    * Honour it at a safe point as BullMQ's cancellation guide does
    * (https://docs.bullmq.io/guide/workers/cancelling-jobs): check
    * `job.signal.aborted` and return, or throw an Error of your own, and hand
    * the signal to anything that accepts an `AbortSignal`, such as `fetch`.
    *
    * The shutdown aborts it with a string reason, `job.signal.reason`, not an
-   * Error: BullMQ types a cancellation reason as a string. So
+   * Error (a different string after a crash): BullMQ types a cancellation reason as a string. So
    * `job.signal.throwIfAborted()` throws that string, and a `fetch` handed
    * the signal rejects with that string rather than with an `AbortError`. A
    * `catch` that tests `err instanceof Error` or `err.name === 'AbortError'`,

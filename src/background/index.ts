@@ -67,6 +67,20 @@ const SHUTDOWN_ABORT_REASON =
   'psychic-workers: the worker is shutting down; this job has been moved back to its queue and runs again shortly'
 
 /**
+ * the message of the ordinary Error a job still running at the drain deadline
+ * of a shutdown a crash started is failed with: BullMQ records it as the job's
+ * `failedReason`. See {@link Background.failAfterCrashAtDrainDeadline}
+ */
+const CRASH_FAILURE_MESSAGE = 'psychic-workers: the worker process crashed while this job was running'
+
+/**
+ * the reason a job's `job.signal` carries when the job is told to stop because
+ * the worker process crashed while it was running. A string, like
+ * {@link SHUTDOWN_ABORT_REASON}
+ */
+const CRASH_ABORT_REASON = `${CRASH_FAILURE_MESSAGE}; this job is being failed, and BullMQ retries it if it has attempts left`
+
+/**
  * the shortest delay a `jobId` (deduplication key) may be paired with.
  *
  * The floor is set by arithmetic against {@link DEBOUNCE_KEY_MARGIN_MS},
@@ -390,7 +404,9 @@ export class Background {
    *
    * set once a fatal error has begun graceful cleanup, so that a
    * second fatal error during cleanup exits immediately instead of
-   * attempting cleanup again
+   * attempting cleanup again, and so that a job still running at the drain
+   * deadline from then on is failed rather than handed back (see
+   * {@link failAfterCrashAtDrainDeadline})
    */
   private fatalErrorShutdownBegun = false
 
@@ -413,7 +429,12 @@ export class Background {
    *
    * after an uncaught exception or unhandled rejection, attempt
    * best-effort graceful cleanup (bounded by `shutdownTimeoutMs`),
-   * then exit nonzero so orchestrators know to restart the process
+   * then exit nonzero so orchestrators know to restart the process.
+   *
+   * The shutdown runs as on SIGTERM, except that a job still running at the
+   * drain deadline is failed, using one attempt, instead of handed back: it
+   * may be the job that crashed the process (see
+   * {@link failAfterCrashAtDrainDeadline})
    */
   private async shutdownAndExitAfterFatalError() {
     if (!this.fatalErrorShutdownBegun) {
@@ -472,7 +493,10 @@ export class Background {
    * 3. a job still running at the drain deadline is moved back to its queue,
    *    delayed until 5 seconds after the total, by when this process has
    *    exited unless its event loop was blocked that long, and told to stop
-   *    through its `job.signal`; whatever it does after that is ignored
+   *    through its `job.signal`; whatever it does after that is ignored. When
+   *    a crash started the shutdown (Psychic's `uncaughtException` or
+   *    `unhandledRejection` handler), it is instead told to stop and failed,
+   *    using one attempt, so BullMQ retries it per its attempts and backoff
    * 4. the `workers:shutdown` hooks run
    * 5. the Redis connections are quit, then the database connections are
    *    closed
@@ -670,6 +694,9 @@ export class Background {
    * and the job is still told to stop. If the move does not finish within
    * SHUTDOWN_REDIS_STEP_TIMEOUT_MS, Redis is unreachable: the job is told to
    * stop and the shutdown goes on, to exit 1.
+   *
+   * Not used once a crash has begun the shutdown: see
+   * {@link failAfterCrashAtDrainDeadline}.
    */
   private async handBackAtDrainDeadline(
     job: Job,
@@ -713,6 +740,62 @@ export class Background {
 
     worker?.cancelJob(job.id!, SHUTDOWN_ABORT_REASON)
     throw new DelayedError()
+  }
+
+  /**
+   * @internal
+   *
+   * fails a job still running at the drain deadline of a shutdown that a
+   * crash started (Psychic's `uncaughtException` or `unhandledRejection`
+   * handler). That job may be the one that crashed the process, as one that
+   * throws outside its own promise chain does, so handing it back with no
+   * attempt used would let it crash every worker that runs it, for good.
+   * Failing it uses one attempt, and BullMQ retries it per the job's attempts
+   * and backoff, so a job that keeps crashing its worker ends failed once its
+   * attempts are used. Every job still running then is failed the same way,
+   * since which one crashed the process cannot be told.
+   *
+   * 1. aborts its `job.signal` through `worker.cancelJob`, before the
+   *    processor settles (see {@link handBackAtDrainDeadline})
+   * 2. settles the processor with an ordinary Error, which BullMQ fails the
+   *    job for, as for any job that throws
+   *
+   * The job's code keeps running until it stops or the process exits; what
+   * it returns or throws is ignored. With no backoff, BullMQ makes the job
+   * runnable again at once, so another worker may start it while this
+   * process, which exits within the cleanup reserve, still runs this copy. If
+   * BullMQ has already taken the job's lock back, it refuses to fail the job
+   * and its own stalled-job handling decides what happens to it; the job is
+   * logged with its id and queue either way.
+   */
+  private failAfterCrashAtDrainDeadline(
+    job: Job,
+    queue: Queue,
+    worker: Worker | undefined,
+    work: Promise<void>,
+  ): never {
+    const jobDescription = `job ${job.id} on queue ${queue.name}`
+
+    work.then(
+      () =>
+        PsychicApp.logWithLevel(
+          'info',
+          `[psychic-workers] ${jobDescription} finished after it was failed at a shutdown a crash started; BullMQ retries it if it has attempts left`,
+        ),
+      () =>
+        PsychicApp.logWithLevel(
+          'info',
+          `[psychic-workers] ${jobDescription} stopped after it was failed at a shutdown a crash started; BullMQ retries it if it has attempts left`,
+        ),
+    )
+
+    PsychicApp.logWithLevel(
+      'warn',
+      `[psychic-workers] ${jobDescription} was still running at the drain deadline after the worker process crashed; failing it, so it uses one attempt and BullMQ retries it per its attempts and backoff (unless BullMQ has already taken its lock back, when BullMQ's own stalled-job handling decides what happens to it)`,
+    )
+
+    worker?.cancelJob(job.id!, CRASH_ABORT_REASON)
+    throw new Error(CRASH_FAILURE_MESSAGE)
   }
 
   /**
@@ -967,7 +1050,8 @@ export class Background {
    * A job still running at the shutdown's drain deadline is handed back: see
    * {@link handBackAtDrainDeadline}, which needs the token this processor is
    * handed and the worker running it (`workerOf`, since the worker is built
-   * from this processor).
+   * from this processor). Once a crash has begun the shutdown, it is failed
+   * instead: see {@link failAfterCrashAtDrainDeadline}.
    */
   private processorFor(queue: Queue, workerOf: () => Worker | undefined) {
     return async (job: Job, token?: string, signal?: AbortSignal) => {
@@ -996,8 +1080,10 @@ export class Background {
         throw err
       }
 
-      if (outcome === 'drain deadline')
+      if (outcome === 'drain deadline') {
+        if (this.fatalErrorShutdownBegun) this.failAfterCrashAtDrainDeadline(job, queue, workerOf(), work)
         await this.handBackAtDrainDeadline(job, token, queue, workerOf(), work)
+      }
     }
   }
 

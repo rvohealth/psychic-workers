@@ -305,6 +305,125 @@ describe('Background#shutdown with a job still running at the drain deadline', (
     expect(await queue.getDelayedCount()).toEqual(0)
   })
 
+  // Psychic's `uncaughtException` and `unhandledRejection` handlers shut the
+  // process down too. A job still running at that shutdown's drain deadline
+  // may be the one that crashed the process, so it is failed, using one
+  // attempt, and BullMQ retries it per the job's attempts and backoff: a job
+  // that crashes every worker that runs it ends failed once its attempts are
+  // used, instead of being handed back for good. A SIGTERM shutdown still
+  // hands a job back with no attempt used (the examples above)
+  context('when a crash started the shutdown', () => {
+    for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+      it(`fails a job still running at the drain deadline with an ordinary Error after an ${event}, using one attempt, so BullMQ retries it after its backoff`, async () => {
+        const { implementation, started } = holdsTheJob({ honoursTheSignal: false })
+        vi.spyOn(User, 'classRunInBGWithJobArg').mockImplementation(implementation)
+        await User.background('classRunInBGWithJobArg', 'bottlearum')
+
+        backgroundInstance.work()
+        startWorkerLoops()
+        const failedWith: unknown[] = []
+        for (const worker of backgroundInstance.workers)
+          worker.on('failed', (_job, error) => failedWith.push(error))
+        const handedJob = await started()
+
+        const shutdownBegan = Date.now()
+        handlers[event]!(new Error('a crash outside any job’s promise chain'))
+        await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: TOTAL_MS })
+        expect(exitSpy).toHaveBeenCalledWith(1)
+        expect(Date.now() - shutdownBegan).toBeLessThan(TOTAL_MS)
+        expect(handedJob.signal.aborted).toBe(true)
+
+        // the test app's jobs have 20 attempts and an exponential backoff of
+        // one second, so BullMQ delays the job for its first backoff
+        const queue = backgroundQueueNamed(snazzyQueue().name)
+        const jobAfter = (await Job.fromId(queue, handedJob.id!))!
+        expect({
+          state: await jobAfter.getState(),
+          attemptsMade: jobAfter.attemptsMade,
+          stalledCounter: jobAfter.stalledCounter,
+        }).toEqual({ state: 'delayed', attemptsMade: 1, stalledCounter: 0 })
+        expect(jobAfter.failedReason).toContain('the worker process crashed while this job was running')
+        expect(failedWith).toEqual([expect.any(Error)])
+
+        // delayed for its backoff, not handed back until past the total
+        const score = Number(await redis.zscore(queue.toKey('delayed'), handedJob.id!))
+        expect(Math.floor(score / 0x1000)).toBeLessThan(shutdownBegan + TOTAL_MS)
+      })
+    }
+
+    it('ends the job failed when that was its last attempt, as with BullMQ’s default of one attempt', async () => {
+      const { implementation, started } = holdsTheJob({ honoursTheSignal: false })
+      vi.spyOn(User, 'classRunInBGWithJobArg').mockImplementation(implementation)
+      await User.background('classRunInBGWithJobArg', 'bottlearum')
+
+      // the job as an app that leaves BullMQ's default attempts would enqueue it
+      const enqueuedOn = backgroundQueueNamed(WorkerTestUtils.parallelTestSafeQueueName('snazzy'))
+      const [enqueued] = await enqueuedOn.getJobs(['prioritized', 'wait'])
+      assert(enqueued)
+      const defaultOpts = { ...enqueued.opts }
+      delete defaultOpts.attempts
+      delete defaultOpts.backoff
+      await redis.hset(enqueuedOn.toKey(enqueued.id!), 'opts', JSON.stringify(defaultOpts))
+
+      backgroundInstance.work()
+      startWorkerLoops()
+      const handedJob = await started()
+
+      handlers['uncaughtException']!(new Error('a crash outside any job’s promise chain'))
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: TOTAL_MS })
+      expect(exitSpy).toHaveBeenCalledWith(1)
+      expect(handedJob.signal.aborted).toBe(true)
+
+      const queue = backgroundQueueNamed(snazzyQueue().name)
+      const jobAfter = (await Job.fromId(queue, handedJob.id!))!
+      expect({
+        state: await jobAfter.getState(),
+        attemptsMade: jobAfter.attemptsMade,
+        stalledCounter: jobAfter.stalledCounter,
+      }).toEqual({ state: 'failed', attemptsMade: 1, stalledCounter: 0 })
+      expect(jobAfter.failedReason).toContain('the worker process crashed while this job was running')
+      expect(await queue.getDelayedCount()).toEqual(0)
+    })
+
+    it('logs the job id and queue, so a job BullMQ has already taken the lock of back is still logged', async () => {
+      const { implementation, started } = holdsTheJob({ honoursTheSignal: true })
+      vi.spyOn(User, 'classRunInBGWithJobArg').mockImplementation(implementation)
+      await User.background('classRunInBGWithJobArg', 'bottlearum')
+
+      backgroundInstance.work()
+      startWorkerLoops()
+      const handedJob = await started()
+
+      const queue = backgroundQueueNamed(snazzyQueue().name)
+      const lockKey = `${queue.toKey(handedJob.id!)}:lock`
+      await redis.set(lockKey, 'another-worker', 'PX', 30000)
+
+      try {
+        handlers['uncaughtException']!(new Error('a crash outside any job’s promise chain'))
+        await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: TOTAL_MS })
+        expect(exitSpy).toHaveBeenCalledWith(1)
+
+        expect(handedJob.signal.aborted).toBe(true)
+        const logged = logSpy.mock.calls.map(args => args.map(String).join(' '))
+        expect(logged).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(
+              new RegExp(`job ${handedJob.id} on queue ${queue.name} .*worker process crashed`),
+            ),
+          ]),
+        )
+
+        // BullMQ refused to fail it under another owner's lock: its own path owns the job
+        const jobAfter = (await Job.fromId(queue, handedJob.id!))!
+        expect(await jobAfter.getState()).toEqual('active')
+        expect(jobAfter.attemptsMade).toEqual(0)
+      } finally {
+        await redis.del(lockKey)
+        await (await Job.fromId(queue, handedJob.id!))?.remove()
+      }
+    })
+  })
+
   context('when BullMQ has already taken the job’s lock back', () => {
     it('logs the job id and queue, aborts the job’s signal, and lets the shutdown finish', async () => {
       const { implementation, started } = holdsTheJob({ honoursTheSignal: true })
