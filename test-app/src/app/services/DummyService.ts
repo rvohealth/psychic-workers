@@ -1,4 +1,4 @@
-import { Job } from 'bullmq'
+import { PsychicJob } from '../../../../src/package-exports/types.js'
 import ApplicationBackgroundedService from './ApplicationBackgroundedService.js'
 
 export default class DummyService extends ApplicationBackgroundedService {
@@ -6,5 +6,5 @@ export default class DummyService extends ApplicationBackgroundedService {
   public static async classRunInBG(arg: any) {}
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  public static async classRunInBGWithJobArg(arg: 'bottlearum', job: Job) {}
+  public static async classRunInBGWithJobArg(arg: 'bottlearum', job: PsychicJob) {}
 }

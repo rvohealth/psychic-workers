@@ -1,3 +1,4 @@
+import { Job } from 'bullmq'
 import BaseBackgroundedService from '../background/BaseBackgroundedService.js'
 import BaseScheduledService from '../background/BaseScheduledService.js'
 import {
@@ -135,6 +136,71 @@ export interface DelayedJobDuration {
   minutes?: number
   hours?: number
   days?: number
+}
+
+/**
+ * the BullMQ `Job` a backgrounded method is handed as its last argument, with
+ * the job's {@link PsychicJob.signal | signal}. Declare it as the method's
+ * final parameter to read the signal, log progress or reach any other `Job`
+ * member:
+ *
+ * ```ts
+ * import { PsychicJob } from '@rvoh/psychic-workers/types'
+ *
+ * export default class PlaceSync extends ApplicationBackgroundedService {
+ *   public static async syncCity(cityId: string, job: PsychicJob) {
+ *     for (const place of await fetchPlaces(cityId, { signal: job.signal })) {
+ *       // check before committing the next piece of work, never after it
+ *       job.signal.throwIfAborted()
+ *       await upsertPlace(place)
+ *     }
+ *   }
+ * }
+ * ```
+ *
+ * The caller never passes the job: `background`, `backgroundWith`,
+ * `backgroundWithDelay` and `schedule` drop a final parameter typed as a
+ * `Job`, `PsychicJob` included, from the arguments they require. The job is
+ * appended to whatever arguments the job was enqueued with, so it lands in
+ * the last declared parameter only when the job carries one argument for
+ * every parameter before it: give no parameter a default or a `?`, and know
+ * that a job enqueued before its method gained a parameter receives the job
+ * in that new parameter and `undefined` as `job`.
+ *
+ * Apps on BullMQ Pro write `PsychicJob<JobPro>`, so Pro's own job members are
+ * typed as well.
+ */
+export type PsychicJob<J extends Job = Job> = J & {
+  /**
+   * aborts when this job is asked to stop. psychic-workers asks when the
+   * worker shuts down: a job still running when the shutdown's time for
+   * running jobs runs out is first moved back to the queue, delayed until
+   * just after this process has exited, and only then is its signal aborted.
+   * Whatever the job returns or throws after that is ignored: it is neither
+   * completed nor failed, it uses none of its attempts, it never stalls, and
+   * it runs again from the start, on the next worker to pick it up, shortly
+   * after this process exits.
+   *
+   * Honour it at a safe point, by calling `job.signal.throwIfAborted()` or by
+   * returning early, and hand it to anything that accepts an `AbortSignal`,
+   * such as `fetch`. Check it before committing a piece of work, not after:
+   * the job will run again, so stopping after work is committed only means
+   * that work is done twice. Jobs remain at-least-once, as with any retry, so
+   * a job that ignores the signal, or is stopped after a side effect, repeats
+   * that side effect when it runs again.
+   *
+   * Only the method that receives the job sees it: a helper must be handed
+   * `job` or `job.signal`.
+   *
+   * It never aborts in a job run inline in a spec (`testInvocation:
+   * 'automatic'`), in jobs run by `WorkerTestUtils`, or on a BullMQ Pro
+   * version without job cancellation (before 7.40.3), where BullMQ hands the
+   * worker no signal.
+   *
+   * It is not enumerable, so it stays out of `JSON.stringify(job)` and logged
+   * jobs, and it is never written to Redis.
+   */
+  readonly signal: AbortSignal
 }
 
 export type JobTypes =

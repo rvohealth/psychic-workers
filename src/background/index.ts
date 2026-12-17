@@ -44,6 +44,7 @@ import {
   WorkstreamBackgroundJobConfig,
 } from '../types/background.js'
 import backgroundQueues from './helpers/backgroundQueues.js'
+import jobWithSignal from './helpers/jobWithSignal.js'
 import nameToRedisQueueName from './helpers/nameToRedisQueueName.js'
 
 const DEFAULT_CONCURRENCY = 10
@@ -679,11 +680,18 @@ export class Background {
    * then `RateLimitError` moves the job back without counting an attempt or
    * emitting `failed`. Thrown where the workers carry no `limiter`, it is
    * instead a misconfiguration: see {@link misconfiguredRateLimitSignal}.
+   *
+   * It declares all three of BullMQ's processor parameters, and none may carry
+   * a default: BullMQ creates a job's AbortController, and hands the processor
+   * its signal, only for a processor whose `length` is 3 or more
+   * (`processorAcceptsSignal`). That signal is the job's `job.signal`, so
+   * `worker.cancelJob(job.id, reason)` reaches the job's code while BullMQ
+   * still tracks the job, which ends as soon as this processor settles.
    */
   private processorFor(queue: Queue) {
-    return async (job: Job) => {
+    return async (job: Job, token?: string, signal?: AbortSignal) => {
       try {
-        await this.doWork(job)
+        await this.doWork(jobWithSignal(job, signal))
       } catch (err) {
         const misconfigured = this.misconfiguredRateLimitSignal(err, queue)
         if (misconfigured) throw misconfigured
@@ -1162,7 +1170,13 @@ export class Background {
     }
   }
 
-  public async doWork(job: Job) {
+  /**
+   * runs the app code a job names, handing it the job as its last argument,
+   * as a `PsychicJob`: a job that arrives without a `signal` (one run
+   * inline or by `WorkerTestUtils`) is given one that never aborts.
+   */
+  public async doWork(unsignalledJob: Job) {
+    const job = jobWithSignal(unsignalledJob, undefined)
     const jobType = job.name as JobTypes
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const { id, method, args, globalName } = job.data as BackgroundJobData

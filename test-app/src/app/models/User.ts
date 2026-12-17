@@ -1,5 +1,6 @@
 import { DreamColumn, DreamSerializers } from '@rvoh/dream/types'
 import { Job } from 'bullmq'
+import { PsychicJob } from '../../../../src/package-exports/types.js'
 import { BackgroundJobConfig } from '../../../../src/types/background.js'
 import ApplicationBackgroundedModel from './ApplicationBackgroundedModel.js'
 
@@ -13,7 +14,7 @@ export default class User extends ApplicationBackgroundedModel {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  public async instanceRunInBG(arg: any, job: Job) {
+  public async instanceRunInBG(arg: any, job: PsychicJob) {
     await this.instanceMethodToTest(arg, job)
   }
 
@@ -24,7 +25,7 @@ export default class User extends ApplicationBackgroundedModel {
   public static async classRunInBG(arg: any) {}
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  public static async classRunInBGWithJobArg(arg: 'bottlearum', job: Job) {}
+  public static async classRunInBGWithJobArg(arg: 'bottlearum', job: PsychicJob) {}
 
   public get serializers(): DreamSerializers<User> {
     return {
