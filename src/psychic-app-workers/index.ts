@@ -117,10 +117,15 @@ export default class PsychicAppWorkers {
    * 1. every worker stops taking new jobs, all at once
    * 2. running jobs are given until 5 seconds before the total to finish
    * 3. a job still running then is moved back to its queue, delayed until
-   *    just after this process has exited, and told to stop through its
-   *    `job.signal`. It uses none of its attempts and never stalls; whatever
-   *    it does after that is ignored, and the next worker to pick it up runs
-   *    it again from the start
+   *    5 seconds after the total, and told to stop through its `job.signal`.
+   *    It uses none of its attempts and never stalls; whatever it does after
+   *    that is ignored, and the next worker to pick it up once the delay is
+   *    over runs it again from the start. The delay keeps a second copy from
+   *    starting while this process may still be running the first, unless
+   *    this process's event loop is blocked past the total for longer than
+   *    the delay (as by a job that ignores the signal and runs a long
+   *    synchronous step) or the host that picks it up has a clock that far
+   *    ahead
    * 4. the `workers:shutdown` hooks run, then the Redis connections are quit,
    *    then the database connections are closed, and the process exits 0
    *

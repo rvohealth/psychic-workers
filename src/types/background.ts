@@ -175,11 +175,14 @@ export type PsychicJob<J extends Job = Job> = J & {
    * aborts when this job is asked to stop. psychic-workers asks when the
    * worker shuts down: a job still running when the shutdown's time for
    * running jobs runs out is first moved back to the queue, delayed until
-   * just after this process has exited, and only then is its signal aborted.
-   * Whatever the job returns or throws after that is ignored: it is neither
-   * completed nor failed, it uses none of its attempts, it never stalls, and
-   * it runs again from the start, on the next worker to pick it up, shortly
-   * after this process exits.
+   * 5 seconds after the shutdown's total, by when this process has exited,
+   * and only then is its signal aborted. Whatever the job returns or throws
+   * after that is ignored: it is neither completed nor failed, it uses none
+   * of its attempts, it never stalls, and it runs again from the start, on
+   * the next worker to pick it up once that delay is over. A job that ignores
+   * the signal and blocks the event loop with a synchronous step longer than
+   * that delay can still be started again on another worker while this copy
+   * runs.
    *
    * Honour it at a safe point, by calling `job.signal.throwIfAborted()` or by
    * returning early, and hand it to anything that accepts an `AbortSignal`,

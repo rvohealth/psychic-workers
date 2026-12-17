@@ -368,8 +368,9 @@ export class Background {
   /**
    * @internal
    *
-   * when the shutdown in progress reaches its total, and the process exits at
-   * the latest
+   * when the shutdown in progress reaches its total, and the process exits
+   * once the total's timer fires, which is late while the event loop is
+   * blocked
    */
   private shutdownTotalReachedAt: number | undefined
 
@@ -434,17 +435,26 @@ export class Background {
    *
    * runs {@link Background.shutdown}, rejecting if it has not settled within
    * the app's `shutdownTimeoutMs`, so that a hung hook, database close or
-   * worker close can never keep a dying process alive
+   * worker close can never keep a dying process alive.
+   *
+   * The timer counts to the instant {@link shutdown} records as its total, so
+   * that the process exits, and a handed-back job's delay is counted, from
+   * the same instant
    */
   private async shutdownWithTimeout() {
     const totalMs = PsychicAppWorkers.getOrFail().shutdownTimeoutMs
 
+    this.shutdownTotalReachedAt = undefined
+    const shuttingDown = this.shutdown()
+    // recorded by shutdown() before its first await
+    const totalReachedAt = this.shutdownTotalReachedAt ?? Date.now() + totalMs
+
     await Promise.race([
-      this.shutdown(),
+      shuttingDown,
       new Promise<never>((_, reject) => {
         setTimeout(
           () => reject(new Error(`[psychic-workers] graceful shutdown timed out after ${totalMs}ms`)),
-          totalMs,
+          Math.max(0, totalReachedAt - Date.now()),
         ).unref()
       }),
     ])
@@ -457,7 +467,8 @@ export class Background {
    * 2. running jobs are given until the drain deadline, 5 seconds before the
    *    app's `shutdownTimeoutMs`, to finish
    * 3. a job still running at the drain deadline is moved back to its queue,
-   *    delayed until just after this process has exited, and told to stop
+   *    delayed until 5 seconds after the total, by when this process has
+   *    exited unless its event loop was blocked that long, and told to stop
    *    through its `job.signal`; whatever it does after that is ignored
    * 4. the `workers:shutdown` hooks run
    * 5. the Redis connections are quit, then the database connections are
@@ -469,11 +480,10 @@ export class Background {
    * but left for the process exit to drop (see bullmq #4831).
    */
   public async shutdown() {
-    const startedAt = Date.now()
-    if (!EnvInternal.isTest) PsychicApp.log(`[psychic-workers] shutdown`)
-
     const psychicWorkersApp = PsychicAppWorkers.getOrFail()
-    this.shutdownTotalReachedAt = startedAt + psychicWorkersApp.shutdownTimeoutMs
+    // before any await: shutdownWithTimeout reads it to time the process exit
+    const totalReachedAt = (this.shutdownTotalReachedAt = Date.now() + psychicWorkersApp.shutdownTimeoutMs)
+    if (!EnvInternal.isTest) PsychicApp.log(`[psychic-workers] shutdown`)
     const problems: string[] = (this.shutdownProblems = [])
 
     // stop every worker taking jobs at once, so no job starts once shutdown has
@@ -483,7 +493,7 @@ export class Background {
       workersHaveClosed = true
     })
 
-    const drainDeadline = this.shutdownTotalReachedAt - SHUTDOWN_CLEANUP_RESERVE_MS
+    const drainDeadline = totalReachedAt - SHUTDOWN_CLEANUP_RESERVE_MS
     if (!(await settlesWithin(workersClosed, drainDeadline - Date.now()))) {
       // every processor still running hands its job back (see
       // handBackAtDrainDeadline) and settles, so the workers finish closing
@@ -638,10 +648,12 @@ export class Background {
    * hands back a job still running at the drain deadline, so it neither
    * stalls nor uses an attempt:
    *
-   * 1. moves it to delayed until just after the shutdown's total, by when
-   *    this process has exited, so no second copy can start while this one
-   *    may still be running (BullMQ's step-job pattern:
-   *    https://docs.bullmq.io/patterns/process-step-jobs#delaying)
+   * 1. moves it to delayed until SHUTDOWN_HAND_BACK_MARGIN_MS past the
+   *    shutdown's total, by when this process has exited, so no second copy
+   *    starts while this one may still be running (BullMQ's step-job pattern:
+   *    https://docs.bullmq.io/patterns/process-step-jobs#delaying). An event
+   *    loop blocked past the total for longer than the margin, or a promoting
+   *    host whose clock runs ahead by more, still lets one start
    * 2. aborts its `job.signal` through `worker.cancelJob`. This must come
    *    before the processor settles: BullMQ drops the job's AbortController as
    *    soon as it does, and cancelJob then reaches nothing

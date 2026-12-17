@@ -4,6 +4,7 @@ import { PsychicApp } from '@rvoh/psychic'
 import { Job, Queue } from 'bullmq'
 import { Redis } from 'ioredis'
 import type { MockInstance } from 'vitest'
+import { SHUTDOWN_HAND_BACK_MARGIN_MS } from '../../../src/background/helpers/shutdownTimings.js'
 import { background, Background, PsychicAppWorkers } from '../../../src/package-exports/index.js'
 import { PsychicJob } from '../../../src/package-exports/types.js'
 import WorkerTestUtils from '../../../src/test-utils/WorkerTestUtils.js'
@@ -139,11 +140,11 @@ describe('Background#shutdown with a job still running at the drain deadline', (
     expect(await queue.getFailedCount()).toEqual(0)
     expect(await queue.getCompletedCount()).toEqual(0)
 
-    // delayed until after this process has exited, at the latest at its total
+    // delayed until the margin past the total, by when this process has exited
     const score = Number(await redis.zscore(queue.toKey('delayed'), handedJob.id!))
     const delayedUntil = Math.floor(score / 0x1000)
-    expect(delayedUntil).toBeGreaterThan(shutdownBegan + TOTAL_MS)
-    expect(delayedUntil).toBeLessThan(shutdownBegan + TOTAL_MS + 5000)
+    expect(delayedUntil).toBeGreaterThanOrEqual(shutdownBegan + TOTAL_MS + SHUTDOWN_HAND_BACK_MARGIN_MS)
+    expect(delayedUntil).toBeLessThan(shutdownBegan + TOTAL_MS + SHUTDOWN_HAND_BACK_MARGIN_MS + 1000)
 
     // once the delay is over, the next worker runs it again from the start
     let ranAgainWith: PsychicJob | undefined
@@ -177,6 +178,76 @@ describe('Background#shutdown with a job still running at the drain deadline', (
     expect(jobAfter.attemptsMade).toEqual(0)
     expect(jobAfter.stalledCounter).toEqual(0)
   })
+
+  // a job that ignores the signal and runs synchronous chunks blocks the event
+  // loop, so the total's timer fires late; a hook still running at the total
+  // keeps the process alive until that timer fires. The job must not become
+  // runnable on another worker before this process has exited, as long as the
+  // loop is blocked for less than the hand-back margin (a longer chunk still
+  // opens that window)
+  it('keeps the job delayed until after the process exits, even when a job’s synchronous chunk makes the total’s timer fire late', async () => {
+    const CHUNK_MS = 3500
+    let stopChunks = false
+    let chunksDone: Promise<void> = Promise.resolve()
+    let handedJob: PsychicJob | undefined
+    let notifyStarted: () => void = () => {}
+    const startedJob = new Promise<void>(resolve => (notifyStarted = resolve))
+
+    vi.spyOn(User, 'classRunInBGWithJobArg').mockImplementation(async (...args: unknown[]) => {
+      handedJob = args.at(-1) as PsychicJob
+      notifyStarted()
+      await new Promise<void>(resolve =>
+        handedJob!.signal.addEventListener(
+          'abort',
+          () => {
+            // told to stop, it carries on in CPU-bound chunks, yielding between them
+            chunksDone = (async () => {
+              while (!stopChunks) {
+                await new Promise(resolve => setImmediate(resolve))
+                const chunkEndsAt = Date.now() + CHUNK_MS
+                while (Date.now() < chunkEndsAt && !stopChunks) {
+                  // busy
+                }
+              }
+            })()
+            resolve()
+          },
+          { once: true },
+        ),
+      )
+      await chunksDone
+    })
+    await User.background('classRunInBGWithJobArg', 'bottlearum')
+
+    let releaseHook: () => void = () => {}
+    const hookReleased = new Promise<void>(resolve => (releaseHook = resolve))
+    PsychicAppWorkers.getOrFail().on('workers:shutdown', () => hookReleased)
+
+    let exitedAt: number | undefined
+    exitSpy.mockImplementation(() => {
+      exitedAt ??= Date.now()
+      return undefined as never
+    })
+
+    backgroundInstance.work()
+    startWorkerLoops()
+    await startedJob
+
+    try {
+      handlers['SIGTERM']!()
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: TOTAL_MS + 3 * CHUNK_MS })
+      expect(exitSpy).toHaveBeenCalledWith(1)
+
+      const queue = backgroundQueueNamed(snazzyQueue().name)
+      const score = Number(await redis.zscore(queue.toKey('delayed'), handedJob!.id!))
+      const delayedUntil = Math.floor(score / 0x1000)
+      expect(delayedUntil).toBeGreaterThan(exitedAt!)
+    } finally {
+      stopChunks = true
+      releaseHook()
+      await chunksDone
+    }
+  }, 30_000)
 
   it('runs the hooks only once every worker is closing and no job is running', async () => {
     const { implementation, started } = holdsTheJob({ honoursTheSignal: true })
