@@ -496,7 +496,9 @@ export class Background {
    *    through its `job.signal`; whatever it does after that is ignored. When
    *    a crash started the shutdown (Psychic's `uncaughtException` or
    *    `unhandledRejection` handler), it is instead told to stop and failed,
-   *    using one attempt, so BullMQ retries it per its attempts and backoff
+   *    using one attempt, so BullMQ retries it per its attempts and backoff,
+   *    not held back until this process has exited (see
+   *    {@link failAfterCrashAtDrainDeadline})
    * 4. the `workers:shutdown` hooks run
    * 5. the Redis connections are quit, then the database connections are
    *    closed
@@ -761,9 +763,17 @@ export class Background {
    *    job for, as for any job that throws
    *
    * The job's code keeps running until it stops or the process exits; what
-   * it returns or throws is ignored. With no backoff, BullMQ makes the job
-   * runnable again at once, so another worker may start it while this
-   * process, which exits within the cleanup reserve, still runs this copy. If
+   * it returns or throws is ignored. Unlike the hand-back, the retry is not
+   * delayed until this process has exited: BullMQ schedules it by the job's
+   * own backoff, deliberately, so BullMQ's retry settings and defaults
+   * decide when a failed job runs again. With no backoff, BullMQ's default,
+   * it is runnable again at once. This process exits at the total,
+   * SHUTDOWN_CLEANUP_RESERVE_MS after the drain deadline (later if its event
+   * loop is blocked past the total), so a job with attempts left that ignores
+   * its signal and has a backoff no longer than that reserve can start on
+   * another worker while this process still runs this copy. The public
+   * docs (`PsychicJob.signal`, `shutdownTimeoutMs`) say so, and name the
+   * remedies: check `job.signal` at safe points, or use a longer backoff. If
    * BullMQ has already taken the job's lock back, it refuses to fail the job
    * and its own stalled-job handling decides what happens to it; the job is
    * logged with its id and queue either way.

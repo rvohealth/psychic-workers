@@ -190,7 +190,16 @@ export type PsychicJob<J extends Job = Job> = J & {
    * back: its signal is aborted and it is failed with an ordinary Error ("the
    * worker process crashed while this job was running"), using one of its
    * attempts, and BullMQ retries it per its `attempts` and `backoff`. What it
-   * returns or throws after the abort is still ignored.
+   * returns or throws after the abort is still ignored. Nothing holds that
+   * retry back until this process has exited, as a SIGTERM or SIGINT shutdown
+   * does: BullMQ makes it runnable once its backoff has passed, at once with
+   * no backoff (BullMQ's default), while this process can still be running
+   * this copy for up to 5 seconds, until it exits at the shutdown's total
+   * (longer if its event loop is blocked past the total). So a job with
+   * attempts left that ignores the signal and has a backoff of 5 seconds or
+   * less can briefly run on another worker while this copy still runs.
+   * Checking the signal at safe points, as below, or giving the job a backoff
+   * longer than 5 seconds avoids it.
    *
    * Honour it at a safe point as BullMQ's cancellation guide does
    * (https://docs.bullmq.io/guide/workers/cancelling-jobs): check

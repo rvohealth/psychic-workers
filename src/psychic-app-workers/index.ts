@@ -142,8 +142,16 @@ export default class PsychicAppWorkers {
    * ends failed once its attempts are used rather than being handed back for
    * good. BullMQ's default is a single attempt, which fails it at once. Every
    * job still running at that point is failed the same way, since which one
-   * crashed the process cannot be told, and with no backoff a retry can start
-   * on another worker while this process is still exiting.
+   * crashed the process cannot be told. Unlike step 3's hand-back, nothing
+   * holds the retry back until this process has exited: BullMQ makes it
+   * runnable once its backoff has passed, at once with no backoff (BullMQ's
+   * default), while this process may run for up to the last 5 seconds of the
+   * total (longer if its event loop is blocked past the total). So a job
+   * with attempts left that ignores its `job.signal` and has a backoff of
+   * 5 seconds or less can briefly run on another worker while this process
+   * still runs its copy. Checking `job.signal` at safe points, or a backoff
+   * longer than 5 seconds, avoids it. A shutdown begun by SIGTERM or SIGINT
+   * is unaffected.
    *
    * Your platform's kill timer must be longer than the total, or the platform
    * kills the process before it can finish: Kubernetes
@@ -189,7 +197,9 @@ export default class PsychicAppWorkers {
    * After a crash (an uncaught exception or unhandled rejection) the hooks run
    * in the same place, but a job still running at the drain deadline has been
    * told to stop and failed, using one attempt, rather than moved back to its
-   * queue: see {@link PsychicAppWorkers.shutdownTimeoutMs}.
+   * queue, so its retry, if it has attempts left, may already be running on
+   * another worker while the hooks run: see
+   * {@link PsychicAppWorkers.shutdownTimeoutMs}.
    */
   public on<T extends PsychicWorkersHookEventType>(
     hookEventType: T,
