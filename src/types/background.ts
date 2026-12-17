@@ -151,7 +151,7 @@ export interface DelayedJobDuration {
  *   public static async syncCity(cityId: string, job: PsychicJob) {
  *     for (const place of await fetchPlaces(cityId, { signal: job.signal })) {
  *       // check before committing the next piece of work, never after it
- *       job.signal.throwIfAborted()
+ *       if (job.signal.aborted) return
  *       await upsertPlace(place)
  *     }
  *   }
@@ -184,9 +184,20 @@ export type PsychicJob<J extends Job = Job> = J & {
    * that delay can still be started again on another worker while this copy
    * runs.
    *
-   * Honour it at a safe point, by calling `job.signal.throwIfAborted()` or by
-   * returning early, and hand it to anything that accepts an `AbortSignal`,
-   * such as `fetch`. Check it before committing a piece of work, not after:
+   * Honour it at a safe point as BullMQ's cancellation guide does
+   * (https://docs.bullmq.io/guide/workers/cancelling-jobs): check
+   * `job.signal.aborted` and return, or throw an Error of your own, and hand
+   * the signal to anything that accepts an `AbortSignal`, such as `fetch`.
+   *
+   * The shutdown aborts it with a string reason, `job.signal.reason`, not an
+   * Error: BullMQ types a cancellation reason as a string. So
+   * `job.signal.throwIfAborted()` throws that string, and a `fetch` handed
+   * the signal rejects with that string rather than with an `AbortError`. A
+   * `catch` that tests `err instanceof Error` or `err.name === 'AbortError'`,
+   * or an error reporter that reads `err.message` or `err.stack`, does not
+   * recognise it; test `job.signal.aborted` there instead.
+   *
+   * Check it before committing a piece of work, not after:
    * the job will run again, so stopping after work is committed only means
    * that work is done twice. Jobs remain at-least-once, as with any retry, so
    * a job that ignores the signal, or is stopped after a side effect, repeats

@@ -58,7 +58,10 @@ const DEFAULT_CONCURRENCY = 10
 
 /**
  * the reason a job's `job.signal` carries when the job is told to stop because
- * its worker is shutting down
+ * its worker is shutting down. It is a string, as BullMQ types `cancelJob`'s
+ * reason, so `throwIfAborted()` and `fetch` reject with this string, not an
+ * Error; the `PsychicJob.signal` docs tell job code so and recommend
+ * checking `job.signal.aborted`, as BullMQ's cancellation guide does.
  */
 const SHUTDOWN_ABORT_REASON =
   'psychic-workers: the worker is shutting down; this job has been moved back to its queue and runs again shortly'
