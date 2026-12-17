@@ -1,5 +1,4 @@
 import { Job } from 'bullmq'
-import parallelTestSafeQueueName from '../../../../src/background/helpers/parallelTestSafeQueueName.js'
 import RateLimitedPsychicJobThrownFromWorkerWithoutLimiter from '../../../../src/error/background/RateLimitedPsychicJobThrownFromWorkerWithoutLimiter.js'
 import { RateLimitedPsychicJob } from '../../../../src/package-exports/errors.js'
 import PsychicAppWorkers, {
@@ -107,10 +106,10 @@ describe('.work', () => {
         await DummyScheduledService.schedule('0 * * * *', 'classRunInBg', 'message 1')
         expect(scheduledSpy).not.toHaveBeenCalled()
 
-        await WorkerTestUtils.workScheduled({ queue: parallelTestSafeQueueName('snazzy') })
+        await WorkerTestUtils.workScheduled({ queue: 'snazzy' })
         expect(scheduledSpy).not.toHaveBeenCalled()
 
-        await WorkerTestUtils.workScheduled({ queue: parallelTestSafeQueueName('TestappBackgroundJobQueue') })
+        await WorkerTestUtils.workScheduled({ queue: 'TestappBackgroundJobQueue' })
         expect(scheduledSpy).toHaveBeenCalledWith('message 1', expect.any(Job))
       })
     })

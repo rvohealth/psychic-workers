@@ -6,7 +6,6 @@ node_modules
 .vim/*
 dist
 
-spec/tmp.txt
 spec/tmp/*
 
 .pnp.*
