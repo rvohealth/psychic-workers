@@ -66,7 +66,7 @@ describe('Background#work process event handling', () => {
 
         handlers['uncaughtException']!(new Error('uncaught exception'))
 
-        await vi.advanceTimersByTimeAsync(Background.SHUTDOWN_TIMEOUT_MS)
+        await vi.advanceTimersByTimeAsync(PsychicAppWorkers.getOrFail().shutdownTimeoutMs)
         expect(exitSpy).toHaveBeenCalledWith(1)
       })
     })
@@ -127,7 +127,7 @@ describe('Background#work process event handling', () => {
 
           handlers[signal]!()
 
-          await vi.advanceTimersByTimeAsync(Background.SHUTDOWN_TIMEOUT_MS)
+          await vi.advanceTimersByTimeAsync(PsychicAppWorkers.getOrFail().shutdownTimeoutMs)
           expect(exitSpy).toHaveBeenCalledWith(1)
         })
       })
