@@ -6,24 +6,30 @@ import PsychicAppWorkers, {
 import WorkerTestUtils from '../../../src/test-utils/WorkerTestUtils.js'
 import { BackgroundQueuePriority } from '../../../src/types/background.js'
 import DummyService from '../../../test-app/src/app/services/DummyService.js'
-import readTmpFile from '../../helpers/readTmpFile.js'
 
 describe('background (app singleton)', () => {
   describe('.staticMethod', () => {
     it('calls the static method, passing args', async () => {
+      const bgSpy = vi.spyOn(DummyService, 'classRunInBG').mockImplementation(async () => {})
       await background.staticMethod(DummyService, 'classRunInBG', {
         globalName: 'services/DummyService',
         args: ['bottlearum'],
       })
-      expect(await readTmpFile()).toEqual('bottlearum')
+      expect(bgSpy).toHaveBeenCalledWith('bottlearum', expect.any(Job))
     })
 
     it('passes the Job as the last argument', async () => {
+      const bgWithJobArgSpy = vi
+        .spyOn(DummyService, 'classRunInBGWithJobArg')
+        .mockImplementation(async () => {})
       await background.staticMethod(DummyService, 'classRunInBGWithJobArg', {
         globalName: 'services/DummyService',
         args: ['bottlearum'],
       })
-      expect(await readTmpFile()).toEqual('bottlearum,BackgroundJobQueueStaticJob')
+      expect(bgWithJobArgSpy).toHaveBeenCalledWith(
+        'bottlearum',
+        expect.objectContaining({ name: 'BackgroundJobQueueStaticJob' }),
+      )
     })
 
     context('priority', () => {

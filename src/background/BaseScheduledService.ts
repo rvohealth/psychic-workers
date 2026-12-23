@@ -1,6 +1,7 @@
 import { BackgroundJobConfig } from '../types/background.js'
 import { FunctionPropertyNames } from '../types/utils.js'
 import ServiceGlobalNameNotSet from '../error/background/ServiceGlobalNameNotSet.js'
+import type { BackgroundableMethodArgs } from './BaseBackgroundedService.js'
 import background from './index.js'
 
 export default class BaseScheduledService {
@@ -69,6 +70,13 @@ export default class BaseScheduledService {
    * the scheduled job, call `WorkerTestUtils.workScheduled()`, or invoke the
    * method directly to test its body.
    *
+   * The method may declare a final `PsychicJob` parameter to receive its job.
+   * `schedule` does not take the job as an argument:
+   *
+   * ```ts
+   * public static async myHourlyMethod(name: string, count: number, job: PsychicJob) {}
+   * ```
+   *
    * @param pattern - A cron string evaluated in UTC, representing the time interval you wish this to run on
    * @param methodName - the name of the static method you wish to run in the background
    * @param args - a variadic list of arguments to be sent to your method
@@ -77,8 +85,7 @@ export default class BaseScheduledService {
     T,
     MethodName extends FunctionPropertyNames<Required<T>>,
     MethodFunc extends T[MethodName & keyof T],
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    MethodArgs extends (MethodFunc extends (...args: any) => any ? Parameters<MethodFunc> : never),
+    MethodArgs extends BackgroundableMethodArgs<MethodFunc>,
   >(this: T, pattern: string, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseScheduledService = this as typeof BaseScheduledService
 

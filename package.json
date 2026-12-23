@@ -2,7 +2,7 @@
   "type": "module",
   "name": "@rvoh/psychic-workers",
   "description": "Background job system for Psychic applications",
-  "version": "2.10.2",
+  "version": "2.11.0",
   "author": "RVO Health",
   "publishConfig": {
     "access": "public"
@@ -60,7 +60,7 @@
   "peerDependencies": {
     "@rvoh/dream": ">=2.0.0",
     "@rvoh/psychic": ">=2.0.0",
-    "bullmq": "^5.64.0 || ^6.7.4",
+    "bullmq": "^5.77.0 || ^6.7.4",
     "ioredis": "^5.8.2 || ^6.0.0"
   },
   "devDependencies": {

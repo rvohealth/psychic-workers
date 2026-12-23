@@ -25,11 +25,9 @@ export default defineConfig({
     // option from the root config only.
     sequence: { shuffle: { files: true } },
 
-    globalSetup: './spec/unit/setup/globalSetup.ts',
-
     // Both projects inherit everything above. Vitest 5 merges arrays into inline projects, so include and
     // exclude live only here (one at the root would put every file in both projects) and setupFiles is not
-    // repeated. A root globalSetup runs once per run and is not inherited.
+    // repeated.
     projects: [
       {
         extends: true,

@@ -91,11 +91,12 @@ export default class BaseBackgroundedService {
    * time after it is entered into the queue.
    *
    * The delay object also accepts an optional `jobId`, which turns the delay
-   * into a **debounce**: repeated calls carrying the same `jobId` collapse into
-   * a single execution, which runs once the delay has elapsed without another
-   * call arriving. `jobId` is a deduplication key rather than a BullMQ job id.
+   * into a **debounce**. Repeated calls with the same `jobId` usually collapse
+   * into one run. That run happens once the delay has passed with no further
+   * call. `jobId` is a deduplication key, not a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}.
+   * {@link DelayedJobOpts.jobId} explains when a burst of calls produces more
+   * than one run.
    *
    * ```ts
    * await MyBackgroundableClass.backgroundWithDelay({ minutes: 5 }, 'myMethod', 'abc', 123)
@@ -110,7 +111,7 @@ export default class BaseBackgroundedService {
    *
    * @deprecated use `backgroundWith({ delay }, methodName, ...args)` instead. This method will be removed in a future major version.
    *
-   * @param delay - how long you want to hold off before allowing the job to run, given as at least one of `seconds`, `minutes`, `hours` or `days`, plus an optional `jobId` (a deduplication key) which debounces repeated calls into a single run
+   * @param delay - how long you want to hold off before allowing the job to run, given as at least one of `seconds`, `minutes`, `hours` or `days`, plus an optional `jobId` (a deduplication key) which debounces repeated calls, usually into one run (see {@link DelayedJobOpts.jobId})
    * @param methodName - the name of the static method you wish to run in the background
    * @param args - a variadic list of arguments to be sent to your method
    */
@@ -137,12 +138,13 @@ export default class BaseBackgroundedService {
    * be used to delay the job and/or override the priority provided by
    * the `backgroundJobConfig` getter on this service.
    *
-   * Adding a `jobId` to the delay turns it into a **debounce**: repeated calls
-   * carrying the same `jobId` collapse into a single execution, which runs once
-   * the delay has elapsed without another call arriving. `jobId` is a
-   * deduplication key rather than a BullMQ job id.
+   * Adding a `jobId` to the delay turns it into a **debounce**. Repeated calls
+   * with the same `jobId` usually collapse into one run. That run happens once
+   * the delay has passed with no further call. `jobId` is a deduplication key,
+   * not a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}.
+   * {@link DelayedJobOpts.jobId} explains when a burst of calls produces more
+   * than one run.
    *
    * ```ts
    * await MyBackgroundableClass.backgroundWith(
@@ -161,7 +163,7 @@ export default class BaseBackgroundedService {
    * with `WorkerTestUtils.work()`, or `WorkerTestUtils.workScheduled()` when delayed.
    *
    * @param opts - options for backgrounding this job
-   * @param opts.delay - (optional) how long you want to hold off before allowing the job to run, given as at least one of `seconds`, `minutes`, `hours` or `days`, plus an optional `jobId` (a deduplication key) which debounces repeated calls into a single run
+   * @param opts.delay - (optional) how long you want to hold off before allowing the job to run, given as at least one of `seconds`, `minutes`, `hours` or `days`, plus an optional `jobId` (a deduplication key) which debounces repeated calls, usually into one run (see {@link DelayedJobOpts.jobId})
    * @param opts.priority - (optional) a priority which, when provided, overrides the priority provided by `backgroundJobConfig`
    * @param methodName - the name of the static method you wish to run in the background
    * @param args - a variadic list of arguments to be sent to your method
