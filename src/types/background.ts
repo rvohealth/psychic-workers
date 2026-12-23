@@ -158,14 +158,16 @@ export interface DelayedJobDuration {
  * }
  * ```
  *
- * The caller never passes the job: `background`, `backgroundWith`,
- * `backgroundWithDelay` and `schedule` drop a final parameter typed as a
- * `Job`, `PsychicJob` included, from the arguments they require. The job is
- * appended to whatever arguments the job was enqueued with, so it lands in
- * the last declared parameter only when the job carries one argument for
- * every parameter before it: give no parameter a default or a `?`, and know
- * that a job enqueued before its method gained a parameter receives the job
- * in that new parameter and `undefined` as `job`.
+ * The caller never passes the job. `background`, `backgroundWith`,
+ * `backgroundWithDelay` and `schedule` leave a final parameter typed as a
+ * `Job` (`PsychicJob` included) out of the arguments they require.
+ *
+ * The job is appended after the arguments the job was enqueued with. So it
+ * lands in the last declared parameter only when the job carries one
+ * argument for every parameter before it. Two rules follow. Give no
+ * parameter a default or a `?`. And a job enqueued before its method gained
+ * a new parameter receives the job in that new parameter, and `undefined` as
+ * `job`.
  *
  * Apps on BullMQ Pro write `PsychicJob<JobPro>`, so Pro's own job members are
  * typed as well.
@@ -173,52 +175,60 @@ export interface DelayedJobDuration {
 export type PsychicJob<J extends Job = Job> = J & {
   /**
    * aborts when this job is asked to stop. psychic-workers asks when the
-   * worker shuts down: a job still running when the shutdown's time for
-   * running jobs runs out is first moved back to the queue, delayed until
-   * 5 seconds after the shutdown's total, by when this process has exited,
-   * and only then is its signal aborted. Whatever the job returns or throws
-   * after that is ignored: it is neither completed nor failed, it uses none
-   * of its attempts, it never stalls, and it runs again from the start, on
-   * the next worker to pick it up once that delay is over. A job that ignores
-   * the signal and blocks the event loop with a synchronous step longer than
-   * that delay can still be started again on another worker while this copy
-   * runs.
+   * worker shuts down.
    *
-   * When a crash started the shutdown (an uncaught exception or unhandled
-   * rejection, which psychic-workers' handlers catch), a job still running at
-   * that point may be the one that crashed the process, so it is not moved
-   * back: its signal is aborted and it is failed with an ordinary Error ("the
-   * worker process crashed while this job was running"), using one of its
-   * attempts, and BullMQ retries it per its `attempts` and `backoff`. What it
-   * returns or throws after the abort is still ignored. Nothing holds that
-   * retry back until this process has exited, as a SIGTERM or SIGINT shutdown
-   * does: BullMQ makes it runnable once its backoff has passed, at once with
-   * no backoff (BullMQ's default), while this process can still be running
-   * this copy for up to 5 seconds, until it exits at the shutdown's total
-   * (longer if its event loop is blocked past the total). So a job with
-   * attempts left that ignores the signal and has a backoff of 5 seconds or
-   * less can briefly run on another worker while this copy still runs.
-   * Checking the signal at safe points, as below, or giving the job a backoff
-   * longer than 5 seconds avoids it.
+   * During a shutdown, running jobs get a limited time to finish. A job still
+   * running when that time runs out is first moved back to the queue. It is
+   * delayed until 5 seconds after the shutdown's total, by when this process
+   * has exited. Only then is its signal aborted. Whatever the job returns or
+   * throws after that is ignored. It is neither completed nor failed, it uses
+   * none of its attempts, and it never stalls. Once the delay is over, the
+   * next worker to pick it up runs it again from the start. A job that
+   * ignores the signal can still be started again on another worker while
+   * this copy runs. That happens if it blocks the event loop with a
+   * synchronous step longer than the delay.
    *
-   * Honour it at a safe point as BullMQ's cancellation guide does
-   * (https://docs.bullmq.io/guide/workers/cancelling-jobs): check
-   * `job.signal.aborted` and return, or throw an Error of your own, and hand
-   * the signal to anything that accepts an `AbortSignal`, such as `fetch`.
+   * A crash (an uncaught exception or unhandled rejection, which
+   * psychic-workers' handlers catch) also starts a shutdown. A job still
+   * running at that point may be the one that crashed the process, so it is
+   * not moved back. Instead its signal is aborted, and it is failed with an
+   * ordinary Error ("the worker process crashed while this job was
+   * running"). That uses one of its attempts, and BullMQ retries it according
+   * to its `attempts` and `backoff`. What it returns or throws after the
+   * abort is still ignored.
    *
-   * The shutdown aborts it with a string reason, `job.signal.reason`, not an
-   * Error (a different string after a crash): BullMQ types a cancellation reason as a string. So
-   * `job.signal.throwIfAborted()` throws that string, and a `fetch` handed
-   * the signal rejects with that string rather than with an `AbortError`. A
-   * `catch` that tests `err instanceof Error` or `err.name === 'AbortError'`,
-   * or an error reporter that reads `err.message` or `err.stack`, does not
-   * recognise it; test `job.signal.aborted` there instead.
+   * After a crash, nothing holds the retry back until this process has
+   * exited, as a SIGTERM or SIGINT shutdown does. BullMQ makes the job
+   * runnable once its backoff has passed, or at once with no backoff
+   * (BullMQ's default). Meanwhile this process can keep running this copy for
+   * up to 5 seconds, until it exits at the shutdown's total. It can run
+   * longer if its event loop is blocked past the total. So a job can briefly
+   * run on another worker while this copy still runs, if it has attempts
+   * left, ignores the signal, and has a backoff of 5 seconds or less. To
+   * avoid this, check the signal at safe points, as below, or give the job a
+   * backoff longer than 5 seconds.
    *
-   * Check it before committing a piece of work, not after:
-   * the job will run again, so stopping after work is committed only means
-   * that work is done twice. Jobs remain at-least-once, as with any retry, so
-   * a job that ignores the signal, or is stopped after a side effect, repeats
-   * that side effect when it runs again.
+   * Honour the signal at a safe point, as BullMQ's cancellation guide does
+   * (https://docs.bullmq.io/guide/workers/cancelling-jobs). Check
+   * `job.signal.aborted`, then return or throw an Error of your own. Also
+   * pass the signal to anything that accepts an `AbortSignal`, such as
+   * `fetch`.
+   *
+   * The shutdown aborts the signal with a string reason, not an Error. The
+   * reason is in `job.signal.reason`, and it is a different string after a
+   * crash. It is a string because BullMQ types a cancellation reason as a
+   * string. So `job.signal.throwIfAborted()` throws that string. A `fetch`
+   * passed the signal rejects with that string, not with an `AbortError`.
+   * Some code will not recognise it: a `catch` that tests
+   * `err instanceof Error` or `err.name === 'AbortError'`, or an error
+   * reporter that reads `err.message` or `err.stack`. Test
+   * `job.signal.aborted` there instead.
+   *
+   * Check the signal before committing a piece of work, not after. The job
+   * will run again, so stopping after work is committed only means that work
+   * is done twice. Jobs remain at-least-once, as with any retry. A job that
+   * ignores the signal, or is stopped after a side effect, repeats that side
+   * effect when it runs again.
    *
    * Only the method that receives the job sees it: a helper must be handed
    * `job` or `job.signal`.

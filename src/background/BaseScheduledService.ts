@@ -70,8 +70,8 @@ export default class BaseScheduledService {
    * the scheduled job, call `WorkerTestUtils.workScheduled()`, or invoke the
    * method directly to test its body.
    *
-   * The method may declare the job it is handed, a `PsychicJob`, as its final
-   * parameter; `schedule` does not take it as an argument:
+   * The method may declare a final `PsychicJob` parameter to receive its job.
+   * `schedule` does not take the job as an argument:
    *
    * ```ts
    * public static async myHourlyMethod(name: string, count: number, job: PsychicJob) {}

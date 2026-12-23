@@ -1,8 +1,9 @@
 /**
- * Not exported from the package: `shutdownTimeoutMs` was set to a value that
- * is not a whole number of milliseconds greater than the 5 seconds
- * psychic-workers keeps back for cleanup, which would leave running jobs no
- * time at all to finish when a worker shuts down.
+ * Not exported from the package. Thrown when `shutdownTimeoutMs` is set to
+ * anything other than a whole number of milliseconds greater than 5000.
+ * psychic-workers keeps the last 5 seconds of the total for cleanup, so a
+ * smaller total would leave running jobs no time to finish when a worker
+ * shuts down.
  */
 export default class ShutdownTimeoutTooShort extends Error {
   constructor(
