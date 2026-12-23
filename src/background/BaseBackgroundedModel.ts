@@ -74,13 +74,12 @@ export default class BaseBackgroundedModel extends Dream {
    * time after it is entered into the queue.
    *
    * The delay object also accepts an optional `jobId`, which turns the delay
-   * into a **debounce**: repeated calls carrying the same `jobId` are
-   * collapsed, usually into one run, which happens once the delay has elapsed
-   * without another call arriving. `jobId` is a deduplication key rather than
-   * a BullMQ job id.
+   * into a **debounce**. Repeated calls with the same `jobId` usually collapse
+   * into one run. That run happens once the delay has passed with no further
+   * call. `jobId` is a deduplication key, not a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}, including when a burst produces more than
-   * one run.
+   * {@link DelayedJobOpts.jobId} explains when a burst of calls produces more
+   * than one run.
    *
    * ```ts
    * await User.backgroundWithDelay({ minutes: 5 }, 'myMethod', 'abc', 123)
@@ -122,13 +121,13 @@ export default class BaseBackgroundedModel extends Dream {
    * be used to delay the job and/or override the priority provided by
    * the `backgroundJobConfig` getter on this model.
    *
-   * Adding a `jobId` to the delay turns it into a **debounce**: repeated calls
-   * carrying the same `jobId` are collapsed, usually into one run, which
-   * happens once the delay has elapsed without another call arriving. `jobId`
-   * is a deduplication key rather than a BullMQ job id.
+   * Adding a `jobId` to the delay turns it into a **debounce**. Repeated calls
+   * with the same `jobId` usually collapse into one run. That run happens once
+   * the delay has passed with no further call. `jobId` is a deduplication key,
+   * not a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}, including when a burst produces more than
-   * one run.
+   * {@link DelayedJobOpts.jobId} explains when a burst of calls produces more
+   * than one run.
    *
    * ```ts
    * await User.backgroundWith({ delay: { seconds: 30, jobId: 'my-unique-job-id' }, priority: 'urgent' }, 'myMethod', 'abc', 123)
@@ -216,13 +215,12 @@ export default class BaseBackgroundedModel extends Dream {
    * time after it is entered into the queue.
    *
    * The delay object also accepts an optional `jobId`, which turns the delay
-   * into a **debounce**: repeated calls carrying the same `jobId` are
-   * collapsed, usually into one run, which happens once the delay has elapsed
-   * without another call arriving. `jobId` is a deduplication key rather than
-   * a BullMQ job id.
+   * into a **debounce**. Repeated calls with the same `jobId` usually collapse
+   * into one run. That run happens once the delay has passed with no further
+   * call. `jobId` is a deduplication key, not a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}, including when a burst produces more than
-   * one run.
+   * {@link DelayedJobOpts.jobId} explains when a burst of calls produces more
+   * than one run.
    *
    * ```ts
    * const user = await User.lastOrFail()
@@ -264,13 +262,13 @@ export default class BaseBackgroundedModel extends Dream {
    * be used to delay the job and/or override the priority provided by
    * the `backgroundJobConfig` getter on this model.
    *
-   * Adding a `jobId` to the delay turns it into a **debounce**: repeated calls
-   * carrying the same `jobId` are collapsed, usually into one run, which
-   * happens once the delay has elapsed without another call arriving. `jobId`
-   * is a deduplication key rather than a BullMQ job id.
+   * Adding a `jobId` to the delay turns it into a **debounce**. Repeated calls
+   * with the same `jobId` usually collapse into one run. That run happens once
+   * the delay has passed with no further call. `jobId` is a deduplication key,
+   * not a BullMQ job id.
    *
-   * See {@link DelayedJobOpts.jobId}, including when a burst produces more than
-   * one run.
+   * {@link DelayedJobOpts.jobId} explains when a burst of calls produces more
+   * than one run.
    *
    * ```ts
    * const user = await User.lastOrFail()
