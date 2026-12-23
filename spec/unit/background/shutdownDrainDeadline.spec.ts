@@ -17,6 +17,12 @@ import initializePsychicApp from '../../../test-app/src/cli/helpers/initializePs
 const TOTAL_MS = 5500
 const DRAIN_MS = TOTAL_MS - 5000
 
+// BullMQ scores a delayed job by the time it is delayed until, in ms, times
+// this; the low 12 bits order jobs delayed until the same millisecond. Divide
+// a score by it to get that time back. See BullMQ's
+// commands/includes/getDelayedScore.lua.
+const BULLMQ_DELAYED_SCORE_MULTIPLIER = 0x1000
+
 /**
  * What `Background#shutdown` does with a job still running at the drain
  * deadline, against real BullMQ and Redis. Each example starts the worker's
@@ -142,7 +148,7 @@ describe('Background#shutdown with a job still running at the drain deadline', (
 
     // delayed until the margin past the total, by when this process has exited
     const score = Number(await redis.zscore(queue.toKey('delayed'), handedJob.id!))
-    const delayedUntil = Math.floor(score / 0x1000)
+    const delayedUntil = Math.floor(score / BULLMQ_DELAYED_SCORE_MULTIPLIER)
     expect(delayedUntil).toBeGreaterThanOrEqual(shutdownBegan + TOTAL_MS + SHUTDOWN_HAND_BACK_MARGIN_MS)
     expect(delayedUntil).toBeLessThan(shutdownBegan + TOTAL_MS + SHUTDOWN_HAND_BACK_MARGIN_MS + 1000)
 
@@ -240,7 +246,7 @@ describe('Background#shutdown with a job still running at the drain deadline', (
 
       const queue = backgroundQueueNamed(snazzyQueue().name)
       const score = Number(await redis.zscore(queue.toKey('delayed'), handedJob!.id!))
-      const delayedUntil = Math.floor(score / 0x1000)
+      const delayedUntil = Math.floor(score / BULLMQ_DELAYED_SCORE_MULTIPLIER)
       expect(delayedUntil).toBeGreaterThan(exitedAt!)
     } finally {
       stopChunks = true
@@ -347,7 +353,7 @@ describe('Background#shutdown with a job still running at the drain deadline', (
 
         // delayed for its backoff, not handed back until past the total
         const score = Number(await redis.zscore(queue.toKey('delayed'), handedJob.id!))
-        expect(Math.floor(score / 0x1000)).toBeLessThan(shutdownBegan + TOTAL_MS)
+        expect(Math.floor(score / BULLMQ_DELAYED_SCORE_MULTIPLIER)).toBeLessThan(shutdownBegan + TOTAL_MS)
       })
     }
 
