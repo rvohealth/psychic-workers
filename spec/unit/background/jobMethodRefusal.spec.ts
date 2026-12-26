@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict'
+import { Job, Queue, UnrecoverableError, Worker } from 'bullmq'
+import { Background, background, PsychicAppWorkers } from '../../../src/package-exports/index.js'
+import * as publicErrors from '../../../src/package-exports/errors.js'
+import { PsychicBackgroundSimpleOptions } from '../../../src/psychic-app-workers/index.js'
+import { BackgroundJobData, JobTypes, PsychicBackgroundOptions } from '../../../src/types/background.js'
+import createUser from '../../../test-app/spec/factories/UserFactory.js'
+import ApplicationModel from '../../../test-app/src/app/models/ApplicationModel.js'
+import User from '../../../test-app/src/app/models/User.js'
+import ApplicationBackgroundedService from '../../../test-app/src/app/services/ApplicationBackgroundedService.js'
+import ApplicationScheduledService from '../../../test-app/src/app/services/ApplicationScheduledService.js'
+import DummyService from '../../../test-app/src/app/services/DummyService.js'
+import withRegisteredServices from '../../helpers/withRegisteredServices.js'
+
+const GLOBAL_NAME = 'services/JobMethodRefusalSpec'
+
+/**
+ * A job in Redis names the class and method to run, and anyone who can write
+ * to the queue can write a job. These examples pin which of those methods
+ * `doWork` runs: the ones an app declares on a class extending a workers base
+ * class, never the ones the base class or Dream declares.
+ *
+ * A refused name the framework declares can never become valid, so it fails
+ * with BullMQ's `UnrecoverableError`. Any other refusal fails with an ordinary
+ * error and is retried, since a newer release may declare the method.
+ */
+describe('the methods a job may name', () => {
+  function staticJob(globalName: string, method: string, ...args: unknown[]) {
+    return buildJob('BackgroundJobQueueStaticJob', { globalName, method, args })
+  }
+
+  function instanceJob(globalName: string, id: unknown, method: string, ...args: unknown[]) {
+    return buildJob('BackgroundJobQueueModelInstanceJob', { globalName, id: id as string, method, args })
+  }
+
+  // carried by the app's default queue, as an inline job is, so no example
+  // opens a Redis connection
+  function buildJob(jobType: JobTypes, jobData: BackgroundJobData) {
+    return new Job(background.queues[0]!, jobType, jobData, {})
+  }
+
+  /** runs `block` with `klass` registered under `GLOBAL_NAME` */
+  async function registered(klass: object, block: () => Promise<void>) {
+    // a class outside the bases has no `setGlobalName`, and a Dream's is private
+    if (!('setGlobalName' in klass)) Object.assign(klass, { setGlobalName: () => {} })
+    const registrable = klass as { setGlobalName(globalName: string): void }
+    await withRegisteredServices({ [GLOBAL_NAME]: registrable }, block)
+  }
+
+  async function errorFrom(job: Job): Promise<Error> {
+    try {
+      await background.doWork(job)
+    } catch (error) {
+      return error as Error
+    }
+    throw new Error(`expected doWork to refuse ${(job.data as BackgroundJobData).method}, but it ran`)
+  }
+
+  async function expectRefusedForGood(job: Job) {
+    const error = await errorFrom(job)
+    expect(error).toBeInstanceOf(UnrecoverableError)
+    // BullMQ recognizes an error from another copy of itself by this name alone
+    expect(error.name).toEqual('UnrecoverableError')
+    const { globalName, method } = job.data as BackgroundJobData
+    expect(error.message).toContain(`Refused to run \`${method}\` on "${globalName}"`)
+    expect(error.message).toContain('To fix this, declare')
+  }
+
+  async function expectRefusedWithRetries(job: Job) {
+    const error = await errorFrom(job)
+    expect(error).not.toBeInstanceOf(UnrecoverableError)
+    expect(error.name).not.toEqual('UnrecoverableError')
+    const { globalName, method } = job.data as BackgroundJobData
+    expect(error.message).toContain(`Refused to run \`${method}\` on "${globalName}"`)
+    expect(error.message).toContain('To fix this, declare')
+  }
+
+  context('a name a workers base class or Dream declares', () => {
+    it('is refused for good on a static model job', async () => {
+      await expectRefusedForGood(staticJob('User', 'create', { email: 'attacker@example.com' }))
+      expect(await User.count()).toEqual(0)
+
+      const classRunInBG = vi.spyOn(User, 'classRunInBG')
+      await expectRefusedForGood(staticJob('User', 'background', 'classRunInBG', 'bottlearum'))
+      expect(classRunInBG).not.toHaveBeenCalled()
+
+      await expectRefusedForGood(staticJob('User', 'setGlobalName', 'Renamed'))
+      expect(User.globalName).toEqual('User')
+    })
+
+    it('is refused for good on a static service job', async () => {
+      class Service extends DummyService {}
+
+      await registered(Service, async () => {
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'setGlobalName', 'services/Renamed'))
+        expect(Service.globalName).toEqual(GLOBAL_NAME)
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'background', 'classRunInBG', 'bottlearum'))
+      })
+    })
+
+    it('is refused for good on a scheduled service job', async () => {
+      class Service extends ApplicationScheduledService {}
+
+      await registered(Service, async () => {
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'setGlobalName', 'services/Renamed'))
+        expect(Service.globalName).toEqual(GLOBAL_NAME)
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'unschedule', 'services/Other:method'))
+      })
+    })
+
+    it('is refused for good on a model instance job', async () => {
+      const user = await createUser()
+
+      await expectRefusedForGood(instanceJob('User', user.id, 'destroy'))
+      await expectRefusedForGood(instanceJob('User', user.id, 'update', { email: 'attacker@example.com' }))
+      await expectRefusedForGood(instanceJob('User', user.id, 'background', 'testBackground', 'howyadoin'))
+      await expectRefusedForGood(instanceJob('User', user.id, 'constructor'))
+
+      expect((await User.findOrFail(user.id)).email).toEqual(user.email)
+    })
+
+    it('is refused for good when the app’s class overrides it as a static method', async () => {
+      const created = vi.fn()
+      class UserWithOwnCreate extends User {
+        public static override create = created as unknown as typeof User.create
+      }
+
+      await registered(UserWithOwnCreate, async () => {
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'create', { email: 'attacker@example.com' }))
+      })
+      expect(created).not.toHaveBeenCalled()
+    })
+
+    it('is refused for good when the app’s class overrides it as an instance method', async () => {
+      const destroyed = vi.fn()
+      class UserWithOwnDestroy extends User {
+        public override async destroy() {
+          destroyed()
+          return Promise.resolve(this as never)
+        }
+      }
+      const user = await createUser()
+
+      await registered(UserWithOwnDestroy, async () => {
+        await expectRefusedForGood(instanceJob(GLOBAL_NAME, user.id, 'destroy'))
+      })
+      expect(destroyed).not.toHaveBeenCalled()
+    })
+
+    it('is refused for good even when the record is gone', async () => {
+      await expectRefusedForGood(instanceJob('User', '9999999', 'destroy'))
+    })
+  })
+
+  context('a class that extends no workers base class', () => {
+    it('is refused, with retries, on a static job', async () => {
+      const ran = vi.fn()
+      class PlainService {
+        public static run() {
+          ran()
+        }
+      }
+
+      await registered(PlainService, async () => {
+        await expectRefusedWithRetries(staticJob(GLOBAL_NAME, 'run'))
+      })
+      expect(ran).not.toHaveBeenCalled()
+    })
+
+    it('is refused, with retries, for a model that is not backgrounded, before its record is looked up', async () => {
+      class PlainUser extends ApplicationModel {
+        public override get table() {
+          return 'users' as const
+        }
+      }
+      const connection = vi.spyOn(PlainUser, 'connection')
+      const user = await createUser()
+
+      await registered(PlainUser, async () => {
+        await expectRefusedWithRetries(staticJob(GLOBAL_NAME, 'create', { email: 'attacker@example.com' }))
+        await expectRefusedWithRetries(instanceJob(GLOBAL_NAME, user.id, 'destroy'))
+      })
+      expect(connection).not.toHaveBeenCalled()
+      expect(await User.count()).toEqual(1)
+    })
+
+    it('is refused, with retries, when a model instance job names a service', async () => {
+      await expectRefusedWithRetries(instanceJob(DummyService.globalName, '1', 'classRunInBG', 'bottlearum'))
+    })
+
+    it('is refused, with retries, when the name only reaches a JavaScript built-in', async () => {
+      await expectRefusedWithRetries(staticJob('constructor', 'keys', {}))
+    })
+  })
+
+  context('a method the class does not declare', () => {
+    it.each(['noSuchMethod', 'call', 'bind', 'toString', 'constructor', 'name'])(
+      'is refused, with retries, on a static job naming `%s`',
+      async method => {
+        await expectRefusedWithRetries(staticJob(DummyService.globalName, method))
+        await expectRefusedWithRetries(staticJob('User', method))
+      },
+    )
+
+    it.each(['noSuchMethod', 'toString', 'hasOwnProperty', 'email'])(
+      'is refused, with retries, on a model instance job naming `%s`',
+      async method => {
+        const user = await createUser()
+        await expectRefusedWithRetries(instanceJob('User', user.id, method))
+      },
+    )
+  })
+
+  context('a method the app declares', () => {
+    it('runs on a static job, however the app declares it', async () => {
+      const ran = vi.fn()
+      class Parent extends ApplicationBackgroundedService {
+        public static inherited(arg: string, job: Job) {
+          ran('inherited', this.globalName, arg, job)
+        }
+      }
+      class Child extends Parent {
+        public static own(arg: string, job: Job) {
+          ran('own', this.globalName, arg, job)
+        }
+        public static _underscored(arg: string, job: Job) {
+          ran('_underscored', this.globalName, arg, job)
+        }
+        public static override call(arg: string, job: Job) {
+          ran('call', this.globalName, arg, job)
+        }
+        public static functionProperty = (arg: string, job: Job) => {
+          ran('functionProperty', this.globalName, arg, job)
+        }
+      }
+
+      await registered(Child, async () => {
+        for (const method of ['inherited', 'own', '_underscored', 'call', 'functionProperty']) {
+          const job = staticJob(GLOBAL_NAME, method, 'howyadoin')
+          await background.doWork(job)
+          expect(ran).toHaveBeenLastCalledWith(method, GLOBAL_NAME, 'howyadoin', job)
+        }
+      })
+      expect(ran).toHaveBeenCalledTimes(5)
+    })
+
+    it('runs on a scheduled service job, inherited or not', async () => {
+      const ran = vi.fn()
+      class Service extends ApplicationScheduledService {
+        public static hourly(arg: string) {
+          ran(this.globalName, arg)
+        }
+      }
+      const inherited = vi.spyOn(ApplicationScheduledService, 'classRunInBg')
+
+      await registered(Service, async () => {
+        await background.doWork(staticJob(GLOBAL_NAME, 'hourly', 'howyadoin'))
+        expect(ran).toHaveBeenCalledWith(GLOBAL_NAME, 'howyadoin')
+
+        const job = staticJob(GLOBAL_NAME, 'classRunInBg', 'howyadoin')
+        await background.doWork(job)
+        expect(inherited).toHaveBeenCalledWith('howyadoin', job)
+      })
+    })
+
+    it('runs on a model instance job, however the app declares it', async () => {
+      const ran = vi.fn()
+      class Parent extends User {
+        public inherited(arg: string, job: Job) {
+          ran('inherited', this.id, arg, job)
+        }
+      }
+      class Child extends Parent {
+        public own(arg: string, job: Job) {
+          ran('own', this.id, arg, job)
+        }
+        public _underscored(arg: string, job: Job) {
+          ran('_underscored', this.id, arg, job)
+        }
+        public call(arg: string, job: Job) {
+          ran('call', this.id, arg, job)
+        }
+        // on the loaded record only, never on the class
+        public functionProperty = (arg: string, job: Job) => {
+          ran('functionProperty', this.id, arg, job)
+        }
+      }
+      const user = await createUser()
+
+      await registered(Child, async () => {
+        for (const method of ['inherited', 'own', '_underscored', 'call', 'functionProperty']) {
+          const job = instanceJob(GLOBAL_NAME, user.id, method, 'howyadoin')
+          await background.doWork(job)
+          expect(ran).toHaveBeenLastCalledWith(method, user.id, 'howyadoin', job)
+        }
+      })
+      expect(ran).toHaveBeenCalledTimes(5)
+    })
+  })
+
+  it('exports no error for a refusal: an app has no reason to throw or catch one', () => {
+    expect(Object.keys(publicErrors).sort()).toEqual([
+      'NoClassForSpecifiedGlobalName',
+      'NoQueueForSpecifiedQueueName',
+      'NoQueueForSpecifiedWorkstream',
+      'RateLimitedPsychicJob',
+    ])
+  })
+
+  /**
+   * Nothing of BullMQ or Redis is mocked here: the jobs are written straight
+   * to the queue, as someone with write access to it would, and run by the
+   * worker's own loop. The workstream has a name of its own, so no other
+   * spec's worker can take these jobs.
+   */
+  context('run by a real worker, with attempts to spare', () => {
+    const ATTEMPTS = 3
+    let originalOptions: PsychicBackgroundOptions
+    let queue: Queue
+    let worker: Worker
+    let running: Promise<void>
+
+    beforeEach(async () => {
+      const workersApp = PsychicAppWorkers.getOrFail()
+      originalOptions = workersApp.backgroundOptions
+      const workstream = `job-method-refusal-spec-${process.pid}`
+      workersApp.set('background', {
+        ...(originalOptions as PsychicBackgroundSimpleOptions),
+        namedWorkstreams: [{ name: workstream, workerCount: 1 }],
+      })
+
+      const backgroundInstance = new Background()
+      backgroundInstance.connect({ activateWorkers: true })
+      queue = backgroundInstance.queues.find(queue => queue.name.includes(workstream))!
+      worker = backgroundInstance.workers.find(worker => worker.name === queue.name)!
+      await Promise.all([queue.waitUntilReady(), worker.waitUntilReady()])
+      running = worker.run()
+    })
+
+    afterEach(async () => {
+      // only the worker: the Redis connections are the test app's own
+      await worker.close()
+      await running
+      await queue.obliterate({ force: true })
+      PsychicAppWorkers.getOrFail().set('background', originalOptions)
+    })
+
+    /** adds the job and resolves once BullMQ will not run it again */
+    async function settled(jobData: BackgroundJobData, onFailedAttempt: () => void = () => {}) {
+      const failures: string[] = []
+      const done = new Promise<void>(resolve => {
+        worker.on('completed', () => resolve())
+        worker.on('failed', (job, error) => {
+          failures.push(error.message)
+          onFailedAttempt()
+          void job!.getState().then(state => state === 'failed' && resolve())
+        })
+      })
+      const { id } = await queue.add('BackgroundJobQueueStaticJob', jobData, {
+        attempts: ATTEMPTS,
+        backoff: { type: 'fixed', delay: 10 },
+      })
+      await done
+
+      const job = await Job.fromId(queue, id!)
+      assert(job)
+      return { job, failures }
+    }
+
+    it('fails `create` at once, without a retry', async () => {
+      const { job, failures } = await settled({
+        globalName: 'User',
+        method: 'create',
+        args: [{ email: 'attacker@example.com' }],
+      })
+
+      expect(await job.getState()).toEqual('failed')
+      expect(job.attemptsMade).toEqual(1)
+      expect(failures).toHaveLength(1)
+      expect(job.failedReason).toContain('Refused to run `create` on "User"')
+      expect(await User.count()).toEqual(0)
+    })
+
+    it('retries an undeclared `call` until its attempts are used', async () => {
+      const { job, failures } = await settled({
+        globalName: DummyService.globalName,
+        method: 'call',
+        args: [],
+      })
+
+      expect(await job.getState()).toEqual('failed')
+      expect(job.attemptsMade).toEqual(ATTEMPTS)
+      expect(failures).toHaveLength(ATTEMPTS)
+      expect(job.failedReason).toContain(`Refused to run \`call\` on "${DummyService.globalName}"`)
+    })
+
+    // a worker still on the old release takes a job for a method only the new
+    // release declares
+    it('completes an undeclared `call` on a retry that finds it declared', async () => {
+      const ran = vi.fn()
+      class Service extends ApplicationBackgroundedService {}
+
+      await registered(Service, async () => {
+        const { job, failures } = await settled(
+          { globalName: GLOBAL_NAME, method: 'call', args: ['howyadoin'] },
+          () => Object.assign(Service, { call: ran }),
+        )
+
+        expect(failures).toHaveLength(1)
+        expect(await job.getState()).toEqual('completed')
+        expect(job.attemptsMade).toEqual(2)
+        expect(ran).toHaveBeenCalledTimes(1)
+      })
+    })
+  })
+})

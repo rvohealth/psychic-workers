@@ -14,7 +14,7 @@ describe('background (app singleton)', () => {
       const user = await createUser()
       vi.spyOn(User.prototype, '_testBackground')
 
-      await background.modelInstanceMethod(user, 'testBackground', {
+      await background['modelInstanceMethod'](user, 'testBackground', {
         args: ['howyadoin'],
       })
 
@@ -26,7 +26,7 @@ describe('background (app singleton)', () => {
   context('priority', () => {
     let user: User
     const subject = async () => {
-      await background.modelInstanceMethod(user, 'testBackground', {
+      await background['modelInstanceMethod'](user, 'testBackground', {
         args: ['howyadoin'],
         jobConfig: { priority },
       })
@@ -117,7 +117,7 @@ describe('background (app singleton)', () => {
   context('delaySeconds', () => {
     let user: User
     const subject = async () => {
-      await background.modelInstanceMethod(user, 'testBackground', {
+      await background['modelInstanceMethod'](user, 'testBackground', {
         args: ['howyadoin'],
         delaySeconds,
       })

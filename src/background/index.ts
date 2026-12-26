@@ -45,6 +45,7 @@ import {
   WorkstreamBackgroundJobConfig,
 } from '../types/background.js'
 import backgroundQueues from './helpers/backgroundQueues.js'
+import { appDeclaredMethod, frameworkBoundary } from './helpers/jobMethods.js'
 import jobWithSignal from './helpers/jobWithSignal.js'
 import settlesWithin from './helpers/settlesWithin.js'
 import {
@@ -1185,7 +1186,7 @@ export class Background {
    * @param importKey - (optional) the import key for the class
    * @param jobConfig - (optional) the background job config to use when backgrounding this method
    */
-  public async staticMethod(
+  private async staticMethod(
     ObjectClass: Record<'name', string>,
     method: string,
     {
@@ -1237,7 +1238,7 @@ export class Background {
    * @param importKey - (optional) the import key for the class
    * @param jobConfig - (optional) the background job config to use when backgrounding this method
    */
-  public async scheduledMethod(
+  private async scheduledMethod(
     ObjectClass: Record<'name', string>,
     pattern: string,
     method: string,
@@ -1357,7 +1358,7 @@ export class Background {
    * @param importKey - (optional) the import key for the class
    * @param jobConfig - (optional) the background job config to use when backgrounding this method
    */
-  public async modelInstanceMethod(
+  private async modelInstanceMethod(
     modelInstance: Dream,
     method: string,
     {
@@ -1601,28 +1602,44 @@ export class Background {
    * `PsychicJob`, as its last argument. A job that arrives without a `signal`
    * (one run inline or by `WorkerTestUtils`) is given a signal that never
    * aborts.
+   *
+   * Job data is not trusted to name just any method, since anyone who can write
+   * to the queue can write it. The class must extend a workers base class
+   * (BaseBackgroundedModel for a model instance job), and the app must declare
+   * the method. A name the base class or Dream declares, such as `create` or
+   * `destroy`, fails the job for good, even when the app overrides it. Any other
+   * refusal is an ordinary error, retried per the job's `attempts`, because a
+   * newer release may declare what this one does not. What is left to a queue
+   * writer is any method the app declares on such a class, private ones
+   * included, with any arguments.
+   *
+   * The class and the framework's names are checked before a model instance
+   * job's record is loaded. A record that is gone then completes the job
+   * quietly; otherwise the method is looked up on the loaded record.
    */
   public async doWork(unsignalledJob: Job) {
     const job = jobWithSignal(unsignalledJob, undefined)
     const jobType = job.name as JobTypes
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const { id, method, args, globalName } = job.data as BackgroundJobData
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let objectClass: any
+    const jobData = job.data as BackgroundJobData
+    const { id, globalName } = jobData
+    const args = jobData.args as unknown[]
+    let objectClass: object | undefined
     let dreamClass: typeof Dream | undefined
 
     switch (jobType) {
-      case 'BackgroundJobQueueStaticJob':
+      case 'BackgroundJobQueueStaticJob': {
         if (globalName) {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          objectClass = PsychicApp.lookupClassByGlobalName(globalName)
+          objectClass = PsychicApp.lookupClassByGlobalName(globalName) as object | undefined
         }
 
         if (!objectClass) throw new NoClassForSpecifiedGlobalName(globalName)
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        await objectClass[method!](...args, job)
+        const boundary = frameworkBoundary(objectClass, jobData, 'class')
+        const classMethod = appDeclaredMethod(objectClass, boundary, jobData)
+
+        await classMethod.apply(objectClass, [...args, job])
         break
+      }
 
       case 'BackgroundJobQueueModelInstanceJob': {
         if (globalName) {
@@ -1631,11 +1648,14 @@ export class Background {
 
         if (!dreamClass) throw new NoClassForSpecifiedGlobalName(globalName)
 
+        const boundary = frameworkBoundary(dreamClass, jobData, 'model instance')
+
         const modelInstance = await dreamClass.connection('primary').find(id)
         if (!modelInstance) return
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        await (modelInstance as any)[method!](...args, job)
+        const instanceMethod = appDeclaredMethod(modelInstance, boundary, jobData)
+
+        await instanceMethod.apply(modelInstance, [...args, job])
         break
       }
     }

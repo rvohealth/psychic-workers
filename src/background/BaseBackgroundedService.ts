@@ -77,7 +77,7 @@ export default class BaseBackgroundedService {
   >(this: T, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseBackgroundedService = this as typeof BaseBackgroundedService
 
-    return await background.staticMethod(safeThis, methodName, {
+    return await background['staticMethod'](safeThis, methodName, {
       globalName: safeThis.globalName,
       args,
       jobConfig: safeThis.backgroundJobConfig,
@@ -123,7 +123,7 @@ export default class BaseBackgroundedService {
   >(this: T, delay: DelayedJobOpts, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseBackgroundedService = this as typeof BaseBackgroundedService
 
-    return await background.staticMethod(safeThis, methodName, {
+    return await background['staticMethod'](safeThis, methodName, {
       globalName: safeThis.globalName,
       delaySeconds: durationToSeconds(delay),
       jobId: delay.jobId,
@@ -176,7 +176,7 @@ export default class BaseBackgroundedService {
   >(this: T, opts: BackgroundWithOpts, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseBackgroundedService = this as typeof BaseBackgroundedService
 
-    return await background.staticMethod(safeThis, methodName, {
+    return await background['staticMethod'](safeThis, methodName, {
       globalName: safeThis.globalName,
       ...(opts.delay ? { delaySeconds: durationToSeconds(opts.delay), jobId: opts.delay.jobId } : {}),
       args,
