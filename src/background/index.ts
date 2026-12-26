@@ -1606,10 +1606,13 @@ export class Background {
    * Job data is not trusted to name just any method, since anyone who can write
    * to the queue can write it. The class must extend a workers base class
    * (BaseBackgroundedModel for a model instance job), and the app must declare
-   * the method. A name the base class or Dream declares, such as `create` or
-   * `destroy`, fails the job for good, even when the app overrides it. Any other
-   * refusal is an ordinary error, retried per the job's `attempts`, because a
-   * newer release may declare what this one does not. What is left to a queue
+   * the method. A name the base class or Dream declares is refused even when the
+   * app overrides it. On a model, such as `create` or `destroy`, it fails the job
+   * for good, and so does a name every service base class declares, such as
+   * `setGlobalName`. Any other refusal is an ordinary error, retried per the
+   * job's `attempts`, because a newer release may declare what this one does not,
+   * or may have moved a service to the other service base class, where a name
+   * such as `schedule` is free for the app to use. What is left to a queue
    * writer is any method the app declares on such a class, private ones
    * included, with any arguments.
    *

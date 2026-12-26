@@ -20,9 +20,12 @@ const GLOBAL_NAME = 'services/JobMethodRefusalSpec'
  * `doWork` runs: the ones an app declares on a class extending a workers base
  * class, never the ones the base class or Dream declares.
  *
- * A refused name the framework declares can never become valid, so it fails
- * with BullMQ's `UnrecoverableError`. Any other refusal fails with an ordinary
- * error and is retried, since a newer release may declare the method.
+ * A name Dream declares on a model, or that every service base class declares,
+ * can never become valid, so it fails with BullMQ's `UnrecoverableError`. Any
+ * other refusal fails with an ordinary error and is retried, since a newer
+ * release may declare the method. That includes a name only one of the two
+ * service base classes declares: a newer release may have moved the service to
+ * the other one.
  */
 describe('the methods a job may name', () => {
   function staticJob(globalName: string, method: string, ...args: unknown[]) {
@@ -73,9 +76,10 @@ describe('the methods a job may name', () => {
     const { globalName, method } = job.data as BackgroundJobData
     expect(error.message).toContain(`Refused to run \`${method}\` on "${globalName}"`)
     expect(error.message).toContain('To fix this, declare')
+    return error
   }
 
-  context('a name a workers base class or Dream declares', () => {
+  context('a name Dream, the model base class or every service base class declares', () => {
     it('is refused for good on a static model job', async () => {
       await expectRefusedForGood(staticJob('User', 'create', { email: 'attacker@example.com' }))
       expect(await User.count()).toEqual(0)
@@ -94,7 +98,7 @@ describe('the methods a job may name', () => {
       await registered(Service, async () => {
         await expectRefusedForGood(staticJob(GLOBAL_NAME, 'setGlobalName', 'services/Renamed'))
         expect(Service.globalName).toEqual(GLOBAL_NAME)
-        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'background', 'classRunInBG', 'bottlearum'))
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'backgroundJobConfig'))
       })
     })
 
@@ -104,7 +108,7 @@ describe('the methods a job may name', () => {
       await registered(Service, async () => {
         await expectRefusedForGood(staticJob(GLOBAL_NAME, 'setGlobalName', 'services/Renamed'))
         expect(Service.globalName).toEqual(GLOBAL_NAME)
-        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'unschedule', 'services/Other:method'))
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'backgroundJobConfig'))
       })
     })
 
@@ -150,6 +154,44 @@ describe('the methods a job may name', () => {
     it('is refused for good even when the record is gone', async () => {
       await expectRefusedForGood(instanceJob('User', '9999999', 'destroy'))
     })
+  })
+
+  context('a name only the service’s own base class declares', () => {
+    it.each(['background', 'backgroundWith', 'backgroundWithDelay'])(
+      'is refused, with retries, on a backgrounded service job naming `%s`',
+      async method => {
+        const overridden = vi.fn()
+        class Service extends ApplicationBackgroundedService {}
+        class ServiceWithOverride extends ApplicationBackgroundedService {}
+        Object.assign(ServiceWithOverride, { [method]: overridden })
+
+        for (const klass of [Service, ServiceWithOverride]) {
+          await registered(klass, async () => {
+            const error = await expectRefusedWithRetries(staticJob(GLOBAL_NAME, method))
+            expect(error.message).toContain(`\`${method}\` belongs to BaseBackgroundedService`)
+          })
+        }
+        expect(overridden).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each(['schedule', 'unschedule', 'unscheduleId'])(
+      'is refused, with retries, on a scheduled service job naming `%s`',
+      async method => {
+        const overridden = vi.fn()
+        class Service extends ApplicationScheduledService {}
+        class ServiceWithOverride extends ApplicationScheduledService {}
+        Object.assign(ServiceWithOverride, { [method]: overridden })
+
+        for (const klass of [Service, ServiceWithOverride]) {
+          await registered(klass, async () => {
+            const error = await expectRefusedWithRetries(staticJob(GLOBAL_NAME, method))
+            expect(error.message).toContain(`\`${method}\` belongs to BaseScheduledService`)
+          })
+        }
+        expect(overridden).not.toHaveBeenCalled()
+      },
+    )
   })
 
   context('a class that extends no workers base class', () => {
@@ -381,6 +423,31 @@ describe('the methods a job may name', () => {
       expect(await User.count()).toEqual(0)
     })
 
+    it('refuses `background` on a service on every attempt, and never runs it', async () => {
+      const ran = vi.fn()
+      class Service extends ApplicationBackgroundedService {
+        // `background` would run this inline, since the specs invoke jobs automatically
+        public static hourly() {
+          ran()
+        }
+      }
+
+      await registered(Service, async () => {
+        const { job, failures } = await settled({
+          globalName: GLOBAL_NAME,
+          method: 'background',
+          args: ['hourly'],
+        })
+
+        expect(await job.getState()).toEqual('failed')
+        expect(job.attemptsMade).toEqual(ATTEMPTS)
+        expect(failures).toHaveLength(ATTEMPTS)
+        for (const failure of failures)
+          expect(failure).toContain(`Refused to run \`background\` on "${GLOBAL_NAME}"`)
+      })
+      expect(ran).not.toHaveBeenCalled()
+    })
+
     it('retries an undeclared `call` until its attempts are used', async () => {
       const { job, failures } = await settled({
         globalName: DummyService.globalName,
@@ -410,6 +477,33 @@ describe('the methods a job may name', () => {
         expect(await job.getState()).toEqual('completed')
         expect(job.attemptsMade).toEqual(2)
         expect(ran).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    // the new release moved the service from one service base class to the
+    // other, where `schedule` is a name the app may use
+    it('completes a `schedule` the app declares on a retry that finds the service converted', async () => {
+      const ran = vi.fn()
+      class OldRelease extends ApplicationScheduledService {}
+      class NewRelease extends ApplicationBackgroundedService {
+        public static schedule(arg: string) {
+          ran(this.globalName, arg)
+        }
+      }
+      NewRelease.setGlobalName(GLOBAL_NAME)
+
+      await registered(OldRelease, async () => {
+        const { job, failures } = await settled(
+          { globalName: GLOBAL_NAME, method: 'schedule', args: ['howyadoin'] },
+          () => {
+            PsychicAppWorkers.getOrFail().psychicApp.services[GLOBAL_NAME] = NewRelease
+          },
+        )
+
+        expect(failures).toHaveLength(1)
+        expect(await job.getState()).toEqual('completed')
+        expect(job.attemptsMade).toEqual(2)
+        expect(ran.mock.calls).toEqual([[GLOBAL_NAME, 'howyadoin']])
       })
     })
   })

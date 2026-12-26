@@ -1,12 +1,16 @@
 import { UnrecoverableError } from 'bullmq'
 
 /**
- * Not exported from the package: a job named a method that a workers base
- * class or Dream declares, such as `create` or `destroy`. An app has no reason
- * to throw or catch it: the worker fails the job with it.
+ * Not exported from the package: a job on a model named a method that
+ * BaseBackgroundedModel or Dream declares, such as `create` or `destroy`, or a
+ * job on a service named one that every service base class declares, such as
+ * `setGlobalName`. An app has no reason to throw or catch it: the worker fails
+ * the job with it.
  *
- * No deploy can make such a name valid, so it is BullMQ's
- * `UnrecoverableError`, which fails the job without a retry.
+ * No change to the app's class can make such a name valid, so it is BullMQ's
+ * `UnrecoverableError`, which fails the job without a retry. A name that only
+ * the service's own base class declares fails with JobMethodNotBackgroundable
+ * instead, since moving the service to the other base class can.
  */
 export default class JobMethodNameReserved extends UnrecoverableError {
   // BullMQ also recognizes the error by this exact name, when it comes from

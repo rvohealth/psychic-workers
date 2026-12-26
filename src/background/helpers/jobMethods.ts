@@ -15,6 +15,11 @@ type JobMethod = (...args: unknown[]) => unknown
  * is refused even when the app's class overrides it, as the types of
  * `background` already do.
  *
+ * Such a name is refused for good, except one that only some of the service
+ * base classes declare, such as `schedule`. A newer release may have moved the
+ * service to a base class that leaves the name to the app, so that refusal is
+ * retried.
+ *
  * It needs only the class, so a model instance job is refused before its
  * record is loaded.
  *
@@ -29,10 +34,8 @@ export function frameworkBoundary(
 ): object {
   // read when a job runs, not when this module loads: the base classes import
   // the `background` singleton, whose module imports this one
-  const bases =
-    jobTarget === 'class'
-      ? [BaseBackgroundedModel, BaseBackgroundedService, BaseScheduledService]
-      : [BaseBackgroundedModel]
+  const serviceBases = [BaseBackgroundedService, BaseScheduledService]
+  const bases = jobTarget === 'class' ? [BaseBackgroundedModel, ...serviceBases] : [BaseBackgroundedModel]
 
   const base = bases.find(base => (klass as { prototype?: unknown }).prototype instanceof base)
   if (!base)
@@ -44,11 +47,13 @@ export function frameworkBoundary(
     )
 
   const boundary = jobTarget === 'class' ? base : base.prototype
-  for (const owner of prototypeChain(boundary)) {
-    if (declaresMethod(owner, method!)) throw new JobMethodNameReserved(globalName, method, base.name)
-  }
+  if (!frameworkDeclares(boundary, method!)) return boundary
 
-  return boundary
+  const mayBecomeValid =
+    base !== BaseBackgroundedModel &&
+    !serviceBases.every(serviceBase => frameworkDeclares(serviceBase, method!))
+  if (mayBecomeValid) throw new JobMethodNotBackgroundable(globalName, method, 'free name', [base.name])
+  throw new JobMethodNameReserved(globalName, method, base.name)
 }
 
 /**
@@ -75,6 +80,16 @@ export function appDeclaredMethod(
 
   const base = typeof boundary === 'function' ? boundary : boundary.constructor
   throw new JobMethodNotBackgroundable(globalName, method, 'method', [base.name])
+}
+
+/**
+ * whether `boundary`, or anything it inherits from, declares the method
+ */
+function frameworkDeclares(boundary: object, name: string) {
+  for (const owner of prototypeChain(boundary)) {
+    if (declaresMethod(owner, name)) return true
+  }
+  return false
 }
 
 /**
