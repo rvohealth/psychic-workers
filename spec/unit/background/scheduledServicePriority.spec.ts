@@ -65,7 +65,7 @@ describe('priority on a scheduled service', () => {
 
   context('when the caller passes its own scheduleOpts', () => {
     it("a caller-supplied priority overrides the service's", async () => {
-      await background.scheduledMethod(UrgentDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await background['scheduledMethod'](UrgentDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: UrgentDummyScheduledService.globalName,
         args: ['bottlearum'],
         jobConfig: UrgentDummyScheduledService.backgroundJobConfig,
@@ -95,7 +95,7 @@ describe('priority on a scheduled service', () => {
       Object.assign(scheduleOpts, { priority: maybePriority })
       expect(Object.hasOwn(scheduleOpts, 'priority')).toBe(true)
 
-      await background.scheduledMethod(UrgentDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await background['scheduledMethod'](UrgentDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: UrgentDummyScheduledService.globalName,
         args: ['bottlearum'],
         jobConfig: UrgentDummyScheduledService.backgroundJobConfig,
@@ -107,7 +107,7 @@ describe('priority on a scheduled service', () => {
     })
 
     it('still applies other caller-supplied options alongside the mapped priority', async () => {
-      await background.scheduledMethod(UrgentDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await background['scheduledMethod'](UrgentDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: UrgentDummyScheduledService.globalName,
         args: ['bottlearum'],
         jobConfig: UrgentDummyScheduledService.backgroundJobConfig,

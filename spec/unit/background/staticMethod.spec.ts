@@ -11,7 +11,7 @@ describe('background (app singleton)', () => {
   describe('.staticMethod', () => {
     it('calls the static method, passing args', async () => {
       const bgSpy = vi.spyOn(DummyService, 'classRunInBG').mockImplementation(async () => {})
-      await background.staticMethod(DummyService, 'classRunInBG', {
+      await background['staticMethod'](DummyService, 'classRunInBG', {
         globalName: 'services/DummyService',
         args: ['bottlearum'],
       })
@@ -22,7 +22,7 @@ describe('background (app singleton)', () => {
       const bgWithJobArgSpy = vi
         .spyOn(DummyService, 'classRunInBGWithJobArg')
         .mockImplementation(async () => {})
-      await background.staticMethod(DummyService, 'classRunInBGWithJobArg', {
+      await background['staticMethod'](DummyService, 'classRunInBGWithJobArg', {
         globalName: 'services/DummyService',
         args: ['bottlearum'],
       })
@@ -34,7 +34,7 @@ describe('background (app singleton)', () => {
 
     context('priority', () => {
       const subject = async () => {
-        await background.staticMethod(DummyService, 'classRunInBG', {
+        await background['staticMethod'](DummyService, 'classRunInBG', {
           globalName: 'DummyService',
           args: ['bottlearum'],
           jobConfig: { priority },
@@ -129,7 +129,7 @@ describe('background (app singleton)', () => {
 
     context('delaySeconds', () => {
       const subject = async () => {
-        await background.staticMethod(DummyService, 'classRunInBG', {
+        await background['staticMethod'](DummyService, 'classRunInBG', {
           globalName: 'DummyService',
           args: ['bottlearum'],
           delaySeconds,

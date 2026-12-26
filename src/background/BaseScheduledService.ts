@@ -89,7 +89,7 @@ export default class BaseScheduledService {
   >(this: T, pattern: string, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseScheduledService = this as typeof BaseScheduledService
 
-    return await background.scheduledMethod(safeThis, pattern, methodName, {
+    return await background['scheduledMethod'](safeThis, pattern, methodName, {
       globalName: safeThis.globalName,
       args,
       jobConfig: safeThis.backgroundJobConfig,
