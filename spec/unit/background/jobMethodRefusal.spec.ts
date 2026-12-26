@@ -253,6 +253,83 @@ describe('the methods a job may name', () => {
     )
   })
 
+  // the worker cannot see newer code than its own, so the message may only say
+  // that the worker is out of date on the condition that the current code
+  // already meets the whole requirement
+  context('the reason a refusal gives when the class declares the method', () => {
+    const KINDS =
+      'a static method for a job on the class itself, or an instance method for a job on a model instance'
+    const OLDER_RELEASE = 'this worker is running an older release than the process that enqueued the job'
+
+    async function refusalMessage(job: Job) {
+      const error = await expectRefusedWithRetries(job)
+      return error.message.replace(/\s+/g, ' ')
+    }
+
+    function expectOlderReleaseOnlyIf(condition: string, message: string) {
+      expect(message).toContain(`${condition}, ${OLDER_RELEASE}`)
+      expect(message.split('older release')).toHaveLength(2)
+    }
+
+    it('is the missing base class, for a plain class', async () => {
+      class PlainService {
+        public static run() {}
+      }
+
+      await registered(PlainService, async () => {
+        const message = await refusalMessage(staticJob(GLOBAL_NAME, 'run'))
+        const bases = 'BaseBackgroundedModel, BaseBackgroundedService or BaseScheduledService'
+        expect(message).toContain(`that class does not extend ${bases}.`)
+        expect(message).toContain(KINDS)
+        expect(message).toContain(
+          `declare \`run\` as the kind of method the job needs, on a class that extends ${bases}`,
+        )
+        expectOlderReleaseOnlyIf('If your current code already meets every part of that', message)
+      })
+    })
+
+    it('is the kind of method, for a static method named by a model instance job, or the reverse', async () => {
+      class UserWithMovedMethods extends User {
+        public static nowStatic() {}
+        public nowInstance() {}
+      }
+      const user = await createUser()
+
+      await registered(UserWithMovedMethods, async () => {
+        for (const job of [
+          instanceJob(GLOBAL_NAME, user.id, 'nowStatic'),
+          staticJob(GLOBAL_NAME, 'nowInstance'),
+        ]) {
+          const message = await refusalMessage(job)
+          expect(message).not.toContain('that class does not declare it')
+          expect(message).toContain('that class declares no method of that name that this job can run')
+          expect(message).toContain(KINDS)
+          expect(message).toContain(
+            'as the kind of method the job needs, on a class that extends BaseBackgroundedModel',
+          )
+          expectOlderReleaseOnlyIf('If your current code already meets every part of that', message)
+        }
+      })
+    })
+
+    it('is the name, for an override of a method the service’s own base class declares', async () => {
+      class Service extends ApplicationScheduledService {}
+      Object.assign(Service, { schedule: () => {} })
+
+      await registered(Service, async () => {
+        const message = await refusalMessage(staticJob(GLOBAL_NAME, 'schedule'))
+        expect(message).toContain('`schedule` belongs to BaseScheduledService.')
+        expect(message).toContain(
+          'declare a static method of your own on a class that extends BaseScheduledService',
+        )
+        expectOlderReleaseOnlyIf(
+          'If your current code already declares `schedule` as a static method of a class that extends another workers base class, one that does not use the name',
+          message,
+        )
+      })
+    })
+  })
+
   context('a method the app declares', () => {
     it('runs on a static job, however the app declares it', async () => {
       const ran = vi.fn()
