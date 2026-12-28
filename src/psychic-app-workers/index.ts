@@ -106,6 +106,18 @@ export default class PsychicAppWorkers {
   private _bypassDeprecationChecks: boolean = false
 
   /**
+   * When true, only a method marked `@Backgroundable` can run as a background
+   * job. Backgrounding or scheduling any other method throws, before anything is
+   * written to Redis, and a worker refuses to run a job that names one. Defaults
+   * to false. Set it with
+   * `workersApp.set('requireBackgroundableDecorator', true)`.
+   */
+  public get requireBackgroundableDecorator() {
+    return this._requireBackgroundableDecorator
+  }
+  private _requireBackgroundableDecorator: boolean = false
+
+  /**
    * The total time, in milliseconds, a worker process takes to shut down on
    * SIGTERM, SIGINT or a fatal error. Defaults to 15000. Set it with
    * `workersApp.set('shutdownTimeoutMs', 25000)`.
@@ -232,9 +244,11 @@ export default class PsychicAppWorkers {
         ? PsychicWorkersAppTestInvocationType
         : Opt extends 'bypassDeprecationChecks'
           ? boolean
-          : Opt extends 'shutdownTimeoutMs'
-            ? number
-            : unknown,
+          : Opt extends 'requireBackgroundableDecorator'
+            ? boolean
+            : Opt extends 'shutdownTimeoutMs'
+              ? number
+              : unknown,
   ) {
     switch (option) {
       case 'background':
@@ -258,6 +272,10 @@ export default class PsychicAppWorkers {
         this._bypassDeprecationChecks = value as boolean
         break
 
+      case 'requireBackgroundableDecorator':
+        this._requireBackgroundableDecorator = value as boolean
+        break
+
       case 'shutdownTimeoutMs': {
         const totalMs = value as number
         if (!Number.isSafeInteger(totalMs) || totalMs <= SHUTDOWN_CLEANUP_RESERVE_MS)
@@ -278,7 +296,11 @@ export interface PsychicWorkersTypeSync {
 }
 
 export type PsychicWorkersAppOption =
-  'background' | 'testInvocation' | 'bypassDeprecationChecks' | 'shutdownTimeoutMs'
+  | 'background'
+  | 'testInvocation'
+  | 'bypassDeprecationChecks'
+  | 'requireBackgroundableDecorator'
+  | 'shutdownTimeoutMs'
 
 export type PsychicWorkersAppTestInvocationType = 'automatic' | 'manual'
 

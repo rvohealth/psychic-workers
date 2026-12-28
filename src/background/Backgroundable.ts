@@ -34,7 +34,12 @@ import { markBackgroundable } from './helpers/backgroundableMarks.js'
  *   `job.attemptsMade + 1 >= (job.opts.attempts ?? 1)`
  *
  * A method that is not marked, on its own class or on a parent, is always passed
- * its job.
+ * its job. It can still run as a background job, unless the app sets
+ * `requireBackgroundableDecorator`:
+ *
+ * ```ts
+ * workersApp.set('requireBackgroundableDecorator', true)
+ * ```
  *
  * A subclass inherits the mark and its options, even for a method it overrides
  * without the decorator. To change the options, decorate the override too. The

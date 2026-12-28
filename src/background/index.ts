@@ -44,9 +44,8 @@ import {
   WorkerQueueDescription,
   WorkstreamBackgroundJobConfig,
 } from '../types/background.js'
-import { backgroundableMark } from './helpers/backgroundableMarks.js'
 import backgroundQueues from './helpers/backgroundQueues.js'
-import { appDeclaredMethod, frameworkBoundary } from './helpers/jobMethods.js'
+import { frameworkBoundary, jobMethodToRun, refuseUnrunnableMethod } from './helpers/jobMethods.js'
 import jobWithSignal from './helpers/jobWithSignal.js'
 import settlesWithin from './helpers/settlesWithin.js'
 import {
@@ -1208,23 +1207,19 @@ export class Background {
       jobConfig?: BackgroundJobConfig<any>
     },
   ) {
+    const jobData = { globalName, method, args }
+    if (PsychicAppWorkers.getOrFail().requireBackgroundableDecorator)
+      refuseUnrunnableMethod(ObjectClass, jobData, 'class')
+
     this.connect()
 
-    await this._addToQueue(
-      `BackgroundJobQueueStaticJob`,
-      {
-        globalName,
-        method,
-        args,
-      },
-      {
-        delaySeconds,
-        jobId,
-        jobConfig,
-        groupId: this.jobConfigToGroupId(jobConfig),
-        priority: this.jobConfigToPriority(jobConfig),
-      },
-    )
+    await this._addToQueue(`BackgroundJobQueueStaticJob`, jobData, {
+      delaySeconds,
+      jobId,
+      jobConfig,
+      groupId: this.jobConfigToGroupId(jobConfig),
+      priority: this.jobConfigToPriority(jobConfig),
+    })
   }
 
   /**
@@ -1257,6 +1252,10 @@ export class Background {
       scheduleOpts?: JobSchedulerTemplateOptions
     },
   ) {
+    const jobData = { globalName, method, args }
+    if (PsychicAppWorkers.getOrFail().requireBackgroundableDecorator)
+      refuseUnrunnableMethod(ObjectClass, jobData, 'class')
+
     this.connect()
 
     const schedulerId = this.jobSchedulerId(globalName, method)
@@ -1280,11 +1279,7 @@ export class Background {
             this.mapPriorityWordToPriorityNumber(this.jobConfigToPriority(jobConfig)),
         },
 
-        data: {
-          globalName,
-          method,
-          args,
-        },
+        data: jobData,
       },
     )
   }
@@ -1377,24 +1372,24 @@ export class Background {
       jobConfig?: BackgroundJobConfig<any>
     },
   ) {
+    const jobData = {
+      id: modelInstance.primaryKeyValue() as string | number,
+      globalName: (modelInstance.constructor as typeof Dream).globalName,
+      method,
+      args,
+    }
+    if (PsychicAppWorkers.getOrFail().requireBackgroundableDecorator)
+      refuseUnrunnableMethod(modelInstance, jobData, 'model instance')
+
     this.connect()
 
-    await this._addToQueue(
-      'BackgroundJobQueueModelInstanceJob',
-      {
-        id: modelInstance.primaryKeyValue() as string | number,
-        globalName: (modelInstance.constructor as typeof Dream).globalName,
-        method,
-        args,
-      },
-      {
-        delaySeconds,
-        jobId,
-        jobConfig,
-        groupId: this.jobConfigToGroupId(jobConfig),
-        priority: this.jobConfigToPriority(jobConfig),
-      },
-    )
+    await this._addToQueue('BackgroundJobQueueModelInstanceJob', jobData, {
+      delaySeconds,
+      jobId,
+      jobConfig,
+      groupId: this.jobConfigToGroupId(jobConfig),
+      priority: this.jobConfigToPriority(jobConfig),
+    })
   }
 
   // should be private, but public so we can test
@@ -1616,7 +1611,10 @@ export class Background {
    * or may have moved a service to the other service base class, where a name
    * such as `schedule` is free for the app to use. What is left to a queue
    * writer is any method the app declares on such a class, private ones
-   * included, with any arguments.
+   * included, with any arguments. With
+   * {@link PsychicAppWorkers.requireBackgroundableDecorator} on, it is only a
+   * method the app marks `@Backgroundable`. An unmarked one is refused with an
+   * ordinary error, because a newer release may mark it.
    *
    * The class and the framework's names are checked before a model instance
    * job's record is loaded. A record that is gone then completes the job
@@ -1628,6 +1626,7 @@ export class Background {
     const jobData = job.data as BackgroundJobData
     const { id, globalName } = jobData
     const args = jobData.args as unknown[]
+    const requireDecorator = PsychicAppWorkers.getOrFail().requireBackgroundableDecorator
     let objectClass: object | undefined
     let dreamClass: typeof Dream | undefined
 
@@ -1640,11 +1639,9 @@ export class Background {
         if (!objectClass) throw new NoClassForSpecifiedGlobalName(globalName)
 
         const boundary = frameworkBoundary(objectClass, jobData, 'class')
-        const classMethod = appDeclaredMethod(objectClass, boundary, jobData)
+        const { jobMethod, jobParam } = jobMethodToRun(objectClass, boundary, jobData, { requireDecorator })
 
-        const mark = backgroundableMark(objectClass, 'static', jobData.method!)
-
-        await classMethod.apply(objectClass, mark?.jobParam === false ? args : [...args, job])
+        await jobMethod.apply(objectClass, jobParam ? [...args, job] : args)
         break
       }
 
@@ -1660,12 +1657,9 @@ export class Background {
         const modelInstance = await dreamClass.connection('primary').find(id)
         if (!modelInstance) return
 
-        const instanceMethod = appDeclaredMethod(modelInstance, boundary, jobData)
+        const { jobMethod, jobParam } = jobMethodToRun(modelInstance, boundary, jobData, { requireDecorator })
 
-        // the record's own class, which can be a subclass of the job's
-        const mark = backgroundableMark(modelInstance.constructor, 'instance', jobData.method!)
-
-        await instanceMethod.apply(modelInstance, mark?.jobParam === false ? args : [...args, job])
+        await jobMethod.apply(modelInstance, jobParam ? [...args, job] : args)
         break
       }
     }
