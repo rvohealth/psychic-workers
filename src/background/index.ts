@@ -427,6 +427,24 @@ export class Background {
    */
   private fatalErrorShutdownBegun = false
 
+  /**
+   * @internal
+   *
+   * the shutdown {@link shutdown} has begun, whether or not it has settled. A
+   * later call joins it instead of starting another, so the hooks run once
+   * and the first hard-stop time stands. {@link buildRecordedWorkers} clears
+   * it, because a shutdown begun before the workers were built cannot close
+   * them.
+   */
+  private shutdownBegun: Promise<void> | undefined
+
+  /**
+   * @internal
+   *
+   * runs after SIGTERM or SIGINT. It exits 0 after a clean shutdown. It exits
+   * 1 if the shutdown fails or runs out of time, or if a fatal error arrived
+   * while it ran.
+   */
   private async shutdownAndExit() {
     let exitCode = 0
 
@@ -438,7 +456,7 @@ export class Background {
     }
 
     // https://docs.bullmq.io/guide/going-to-production#gracefully-shut-down-workers
-    process.exit(exitCode)
+    process.exit(this.fatalErrorShutdownBegun ? 1 : exitCode)
   }
 
   /**
@@ -479,14 +497,14 @@ export class Background {
    * or worker close can never keep a dying process alive.
    *
    * The timer fires at the hard-stop time, {@link shutdownHardStopAt}, which
-   * `shutdown` records before its first await. A handed-back job's delay is
+   * `shutdown` records before its first await. If a shutdown has already begun,
+   * this joins it and keeps its hard-stop time. A handed-back job's delay is
    * counted from that same time, so the delay ends a fixed margin after the
    * exit is due.
    */
   private async shutdownWithTimeout() {
     const totalMs = PsychicAppWorkers.getOrFail().shutdownTimeoutMs
 
-    this.shutdownHardStopAt = undefined
     const shuttingDown = this.shutdown()
     // recorded by shutdown() before its first await
     const hardStopAt = this.shutdownHardStopAt ?? Date.now() + totalMs
@@ -535,8 +553,22 @@ export class Background {
    * `shutdownTimeoutMs`, for example when a hook hangs. So also set a timer that
    * exits the process. Step 5 of
    * {@link PsychicAppWorkers.requireBackgroundableDecorator} shows the code.
+   *
+   * A worker process shuts down once. Calling this again, or a SIGTERM that
+   * arrives during the shutdown, joins the shutdown that has already begun. The
+   * hooks run once, the time limit counts from the first call, and every caller
+   * gets the same result.
    */
   public async shutdown() {
+    await (this.shutdownBegun ??= this.runShutdown())
+  }
+
+  /**
+   * @internal
+   *
+   * runs the steps {@link shutdown} documents. Only `shutdown` calls it.
+   */
+  private async runShutdown() {
     const psychicWorkersApp = PsychicAppWorkers.getOrFail()
     // before any await: shutdownWithTimeout reads it to time the process exit
     const hardStopAt = (this.shutdownHardStopAt = Date.now() + psychicWorkersApp.shutdownTimeoutMs)
@@ -1022,6 +1054,9 @@ export class Background {
   private buildRecordedWorkers() {
     if (this.workersActivated) return
     this.workersActivated = true
+    // a shutdown begun before now has no workers to close. If a later one joined
+    // it, the process would exit with jobs still running, and they would stall
+    this.shutdownBegun = undefined
 
     for (const [queue, record] of this.queueWorkerRecords) {
       if (!record.workerConnection) {
