@@ -139,15 +139,16 @@ export interface DelayedJobDuration {
 }
 
 /**
- * the BullMQ `Job` a backgrounded method is handed as its last argument, with
- * the job's {@link PsychicJob.signal | signal}. Declare it as the method's
- * final parameter to read the signal, log progress or reach any other `Job`
- * member:
+ * the BullMQ `Job` that a backgrounded method can receive as its last argument,
+ * with the job's {@link PsychicJob.signal | signal}. Declare it as the method's
+ * final parameter, and mark the method `@Backgroundable({ jobParam: true })`:
  *
  * ```ts
+ * import { Backgroundable } from '@rvoh/psychic-workers'
  * import { PsychicJob } from '@rvoh/psychic-workers/types'
  *
  * export default class PlaceSync extends ApplicationBackgroundedService {
+ *   @Backgroundable({ jobParam: true })
  *   public static async syncCity(cityId: string, job: PsychicJob) {
  *     for (const place of await fetchPlaces(cityId, { signal: job.signal })) {
  *       // check before committing the next piece of work, never after it
@@ -158,16 +159,30 @@ export interface DelayedJobDuration {
  * }
  * ```
  *
+ * Use the job to:
+ *
+ * - log to it: `await job.log('halfway')`
+ * - notice a shutdown, and stop early, as above
+ * - tell whether this is the last attempt:
+ *   `job.attemptsMade + 1 >= (job.opts.attempts ?? 1)`
+ *
+ * A method marked with a plain `@Backgroundable()` is not passed its job. A
+ * method that is not marked is always passed it.
+ *
  * The caller never passes the job. `background`, `backgroundWith`,
  * `backgroundWithDelay` and `schedule` leave a final parameter typed as a
  * `Job` (`PsychicJob` included) out of the arguments they require.
  *
- * The job is appended after the arguments the job was enqueued with. So it
- * lands in the last declared parameter only when the job carries one
- * argument for every parameter before it. Two rules follow. Give no
- * parameter a default or a `?`. And a job enqueued before its method gained
- * a new parameter receives the job in that new parameter, and `undefined` as
- * `job`.
+ * A method that is passed the job gets it right after the arguments the job
+ * was enqueued with. So it lands in the last declared parameter only when the
+ * job carries one argument for every parameter before it. Two rules follow for
+ * such a method. Give no parameter before the job a default or a `?`. And a
+ * job enqueued before its method gained a new parameter receives the job in
+ * that new parameter, and `undefined` as `job`.
+ *
+ * A method that is not marked is passed the job even when it does not declare
+ * it. So a default or a `?` on its last parameter does not work either: the job
+ * lands there. A plain `@Backgroundable()` fixes that.
  *
  * Apps on BullMQ Pro write `PsychicJob<JobPro>`, so Pro's own job members are
  * typed as well.

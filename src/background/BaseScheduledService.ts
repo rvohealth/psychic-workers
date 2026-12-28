@@ -70,12 +70,19 @@ export default class BaseScheduledService {
    * the scheduled job, call `WorkerTestUtils.workScheduled()`, or invoke the
    * method directly to test its body.
    *
-   * The method may declare a final `PsychicJob` parameter to receive its job.
-   * `schedule` does not take the job as an argument:
+   * To receive its job, the method declares a final `PsychicJob` parameter, and
+   * is marked `@Backgroundable({ jobParam: true })`. `schedule` does not take
+   * the job as an argument:
    *
    * ```ts
+   * @Backgroundable({ jobParam: true })
    * public static async myHourlyMethod(name: string, count: number, job: PsychicJob) {}
    * ```
+   *
+   * A method that does not use its job is marked `@Backgroundable()`. A method
+   * that is not marked is always passed its job. With
+   * `requireBackgroundableDecorator` on, `schedule` throws for a method that is
+   * not marked.
    *
    * @param pattern - A cron string evaluated in UTC, representing the time interval you wish this to run on
    * @param methodName - the name of the static method you wish to run in the background

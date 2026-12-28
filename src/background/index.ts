@@ -528,6 +528,13 @@ export class Background {
    * If a worker has still not finished closing by step 5, its Redis
    * connections are not quit. The process exit drops them instead (see
    * bullmq #4831).
+   *
+   * {@link work} calls this for you on SIGTERM, SIGINT and a fatal error. Call
+   * it yourself when a worker process catches an error while it starts, before
+   * it exits. It does not exit the process, and it can run past
+   * `shutdownTimeoutMs`, for example when a hook hangs. So also set a timer that
+   * exits the process. Step 5 of
+   * {@link PsychicAppWorkers.requireBackgroundableDecorator} shows the code.
    */
   public async shutdown() {
     const psychicWorkersApp = PsychicAppWorkers.getOrFail()

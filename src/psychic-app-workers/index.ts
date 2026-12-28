@@ -111,6 +111,92 @@ export default class PsychicAppWorkers {
    * written to Redis, and a worker refuses to run a job that names one. Defaults
    * to false. Set it with
    * `workersApp.set('requireBackgroundableDecorator', true)`.
+   *
+   * It catches a method that was backgrounded by mistake. It also limits what
+   * someone who can write to the app's Redis can run to the marked methods,
+   * though still with any arguments. So keep Redis private to the app.
+   *
+   * To turn it on in an existing app:
+   *
+   * 1. **Upgrade,** and follow the upgrade notes in the changelog. The decorator
+   *    and this setting change nothing until the app uses them.
+   *
+   * 2. **Mark every method that runs as a job.** Find the calls to `background`,
+   *    `backgroundWith`, `backgroundWithDelay` and `schedule`, and mark the
+   *    method each call names. In `this.background('_syncHost', host.id)` that is
+   *    `_syncHost`, not the method that makes the call.
+   *
+   *    A mark takes effect at once, even with this setting off. A method marked
+   *    `@Backgroundable()` is no longer passed its job. One that uses its job
+   *    needs `@Backgroundable({ jobParam: true })`, and the compiler says so when
+   *    the parameter is typed `PsychicJob` or `Job`. Check two cases yourself: a
+   *    job parameter typed `any`, and a subclass that overrides a marked method
+   *    without a decorator of its own.
+   *
+   * 3. **Turn it on outside production, and run the specs:**
+   *
+   *    ```ts
+   *    workersApp.set('requireBackgroundableDecorator', process.env.NODE_ENV !== 'production')
+   *    ```
+   *
+   *    A spec that mocks `background` or `schedule` never reaches the check, so
+   *    passing specs do not prove that every method is marked. Then deploy. In
+   *    production, a method you missed still runs.
+   *
+   * 4. **Remove old schedules from production's Redis.** A schedule stays there
+   *    until it is removed, even after its method is gone, and with the setting
+   *    on every run of an unmarked method is refused. In a production console,
+   *    list the schedules, and remove each one whose method no longer exists or
+   *    is not marked:
+   *
+   *    ```ts
+   *    background.connect()
+   *    for (const queue of background.queues)
+   *      for (const { key } of await queue.getJobSchedulers()) console.log(key)
+   *
+   *    await ApplicationScheduledService.unschedule('services/OldReport:send')
+   *    ```
+   *
+   * 5. **Shut down properly when a worker process fails to start.** With the
+   *    setting on, scheduling an unmarked method throws, usually while the
+   *    process starts. If `background.work()` has already run, exiting at once
+   *    abandons the jobs that are running, and they stall. So schedule before
+   *    `background.work()`, and call `background.shutdown()` before exiting:
+   *
+   *    ```ts
+   *    async function startWorkers() {
+   *      await initializePsychicApp()
+   *      await DailyReport.schedule('0 9 * * *', 'send')
+   *      background.work()
+   *    }
+   *
+   *    startWorkers().catch(async (error: unknown) => {
+   *      console.error('Failed to start the workers:', error)
+   *
+   *      // exit on time even if the cleanup hangs. Use the app's shutdownTimeoutMs.
+   *      setTimeout(() => process.exit(1), 15000)
+   *
+   *      try {
+   *        await background.shutdown()
+   *      } catch (shutdownError) {
+   *        console.error('Failed to shut down cleanly:', shutdownError)
+   *      }
+   *      process.exit(1)
+   *    })
+   *    ```
+   *
+   *    Running jobs get time to finish, and one that does not is moved back to
+   *    its queue (see {@link PsychicAppWorkers.shutdownTimeoutMs}). With no job
+   *    running, the process exits right after the cleanup. If the app failed
+   *    before the workers plugin was set up, `shutdown()` rejects, and the
+   *    process still exits 1.
+   *
+   * 6. **Turn it on everywhere,** with `true`, and deploy.
+   *
+   * From then on, a deploy that marks a method for the first time can enqueue it
+   * while a worker on the old release is still running. That worker refuses the
+   * job, and BullMQ retries it according to its `attempts` and `backoff`, so give
+   * jobs more than one attempt.
    */
   public get requireBackgroundableDecorator() {
     return this._requireBackgroundableDecorator

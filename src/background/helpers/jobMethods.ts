@@ -53,10 +53,10 @@ export function refuseUnrunnableMethod(target: object, jobData: BackgroundJobDat
  * is refused even when the app's class overrides it, as the types of
  * `background` already do.
  *
- * Such a name is refused for good, except one that only some of the service
- * base classes declare, such as `schedule`. A newer release may have moved the
- * service to a base class that leaves the name to the app, so that refusal is
- * retried.
+ * A worker refuses such a name for good, except one that only some of the
+ * service base classes declare, such as `schedule`. A newer release may have
+ * moved the service to a base class that leaves the name to the app, so that
+ * refusal is retried.
  *
  * It needs only the class, so a model instance job is refused before its
  * record is loaded.
@@ -73,8 +73,8 @@ export function frameworkBoundary(
 ): object {
   const { method } = jobData
 
-  // read when a job runs, not when this module loads: the base classes import
-  // the `background` singleton, whose module imports this one
+  // read when a job is enqueued or runs, not when this module loads: the base
+  // classes import the `background` singleton, whose module imports this one
   const serviceBases = [BaseBackgroundedService, BaseScheduledService]
   const bases = jobTarget === 'class' ? [BaseBackgroundedModel, ...serviceBases] : [BaseBackgroundedModel]
 

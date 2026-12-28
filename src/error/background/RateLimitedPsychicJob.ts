@@ -9,6 +9,7 @@
  * namedWorkstreams: [{ name: 'slack', rateLimit: { max: 1, duration: 1000 } }]
  *
  * // app/services/SlackNotifier.ts
+ * import { Backgroundable } from '@rvoh/psychic-workers'
  * import { RateLimitedPsychicJob } from '@rvoh/psychic-workers/errors'
  *
  * export default class SlackNotifier extends ApplicationBackgroundedService {
@@ -16,6 +17,7 @@
  *     return { workstream: 'slack' }
  *   }
  *
+ *   @Backgroundable()
  *   public static async post(channel: string, text: string) {
  *     const response = await fetch('https://slack.com/api/chat.postMessage', { ... })
  *

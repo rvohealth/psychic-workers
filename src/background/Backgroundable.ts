@@ -41,6 +41,14 @@ import { markBackgroundable } from './helpers/backgroundableMarks.js'
  * workersApp.set('requireBackgroundableDecorator', true)
  * ```
  *
+ * The docs of `PsychicAppWorkers#requireBackgroundableDecorator` list the steps
+ * for turning that on in an existing app.
+ *
+ * The mark takes effect even when that setting is off. So adding a plain
+ * `@Backgroundable()` to a method that uses its job takes the job away. The
+ * compiler refuses that when the parameter is typed `PsychicJob` or `Job`. It
+ * cannot tell when the parameter is typed `any`.
+ *
  * A subclass inherits the mark and its options, even for a method it overrides
  * without the decorator. To change the options, decorate the override too. The
  * compiler cannot check this: when the parent's method is marked
