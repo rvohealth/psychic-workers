@@ -5,6 +5,28 @@ import { PsychicBackgroundOptions } from '../../../src/types/background.js'
 import { fakeRedisConnection } from '../../helpers/bullmqRecorders.js'
 import { flushStatusEvents, lazyCluster, setClusterStatus } from '../../helpers/lazyCluster.js'
 
+describe('PsychicAppWorkers#requireBackgroundableDecorator', () => {
+  it('is false until the app sets it', () => {
+    const workersApp = new PsychicAppWorkers(PsychicApp.getOrFail())
+    expect(workersApp.requireBackgroundableDecorator).toBe(false)
+
+    workersApp.set('requireBackgroundableDecorator', true)
+    expect(workersApp.requireBackgroundableDecorator).toBe(true)
+
+    workersApp.set('requireBackgroundableDecorator', false)
+    expect(workersApp.requireBackgroundableDecorator).toBe(false)
+  })
+
+  it('leaves an unknown setting an error', () => {
+    const workersApp = new PsychicAppWorkers(PsychicApp.getOrFail())
+    const unknownSetting = 'requireBackgroundable' as 'requireBackgroundableDecorator'
+
+    expect(() => workersApp.set(unknownSetting, true)).toThrow(
+      'Unhandled option type passed to PsychicWorkersApp#set: requireBackgroundable',
+    )
+  })
+})
+
 describe('PsychicAppWorkers.init waiting for Cluster queue connections', () => {
   let clusters: Cluster[]
 

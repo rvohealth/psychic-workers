@@ -1,3 +1,4 @@
+export { default as Backgroundable } from '../background/Backgroundable.js'
 export { default as BaseBackgroundedModel } from '../background/BaseBackgroundedModel.js'
 export { default as BaseBackgroundedService } from '../background/BaseBackgroundedService.js'
 export { default as BaseScheduledService } from '../background/BaseScheduledService.js'

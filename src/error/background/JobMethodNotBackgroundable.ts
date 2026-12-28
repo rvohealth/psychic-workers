@@ -1,15 +1,19 @@
+import type { JobMethodRefusalReason } from '../../background/helpers/jobMethods.js'
+
 /**
  * Not exported from the package: a job named a class that extends no workers
  * base class, a method that its class does not declare, or a method name that
  * the service's own base class declares and the other service base class does
- * not, such as `schedule`. An app has no reason to throw or catch it: the
- * worker fails the job with it.
+ * not, such as `schedule`. With `requireBackgroundableDecorator` on, also a job
+ * that named a method not marked `@Backgroundable`. An app has no reason to
+ * throw or catch it: the worker fails the job with it.
  *
  * It is an ordinary error, so the job follows its own `attempts` and
  * `backoff`. During a rolling deploy a worker on the old release can take a
  * job for a method, or a newly backgrounded class, that only the new release
- * has, or for a service that the new release moved to the other service base
- * class. A retry then runs it once the worker is replaced.
+ * has, for a method that only the new release marks, or for a service that the
+ * new release moved to the other service base class. A retry then runs it once
+ * the worker is replaced.
  *
  * The worker cannot tell that case from a mistake in the current code, so the
  * message blames an older release only on the condition that the current code
@@ -19,7 +23,7 @@ export default class JobMethodNotBackgroundable extends Error {
   constructor(
     private globalName: string | undefined,
     private method: string | undefined,
-    private missing: 'base class' | 'method' | 'free name',
+    private missing: Exclude<JobMethodRefusalReason, 'reserved name'>,
     private baseNames: string[],
   ) {
     super()
@@ -38,6 +42,20 @@ the base class does not use, and background or schedule that method instead. If 
 job scheduler, unschedule it: it would be refused on every run. If your current code already declares
 \`${this.method}\` as a static method of a class that extends another workers base class, one that does
 not use the name, this worker is running an older release than the process that enqueued the job.
+`
+
+    if (this.missing === 'decorator')
+      return `
+Refused to run \`${this.method}\` on "${this.globalName}": it is not marked with @Backgroundable.
+
+This app sets \`requireBackgroundableDecorator\`, so a worker runs only the methods marked with
+@Backgroundable.
+To fix this, add \`@Backgroundable()\` above \`${this.method}\`, or \`@Backgroundable({ jobParam: true })\`
+if its final parameter is the job. If \`${this.method}\` is assigned as a property, write it as a
+method first. If your current code already marks it, this worker is running an older release than the
+process that enqueued the job. If the method should not run in the background and the job came from a
+job scheduler, unschedule it: it would be refused on every run. If no release of your app enqueues
+\`${this.method}\`, something else wrote this job: check who can write to your app's Redis.
 `
 
     const reason =

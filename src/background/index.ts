@@ -45,7 +45,7 @@ import {
   WorkstreamBackgroundJobConfig,
 } from '../types/background.js'
 import backgroundQueues from './helpers/backgroundQueues.js'
-import { appDeclaredMethod, frameworkBoundary } from './helpers/jobMethods.js'
+import { frameworkBoundary, jobMethodToRun, refuseUnrunnableMethod } from './helpers/jobMethods.js'
 import jobWithSignal from './helpers/jobWithSignal.js'
 import settlesWithin from './helpers/settlesWithin.js'
 import {
@@ -427,6 +427,24 @@ export class Background {
    */
   private fatalErrorShutdownBegun = false
 
+  /**
+   * @internal
+   *
+   * the shutdown {@link shutdown} has begun, whether or not it has settled. A
+   * later call joins it instead of starting another, so the hooks run once
+   * and the first hard-stop time stands. {@link buildRecordedWorkers} clears
+   * it, because a shutdown begun before the workers were built cannot close
+   * them.
+   */
+  private shutdownBegun: Promise<void> | undefined
+
+  /**
+   * @internal
+   *
+   * runs after SIGTERM or SIGINT. It exits 0 after a clean shutdown. It exits
+   * 1 if the shutdown fails or runs out of time, or if a fatal error arrived
+   * while it ran.
+   */
   private async shutdownAndExit() {
     let exitCode = 0
 
@@ -438,7 +456,7 @@ export class Background {
     }
 
     // https://docs.bullmq.io/guide/going-to-production#gracefully-shut-down-workers
-    process.exit(exitCode)
+    process.exit(this.fatalErrorShutdownBegun ? 1 : exitCode)
   }
 
   /**
@@ -479,14 +497,14 @@ export class Background {
    * or worker close can never keep a dying process alive.
    *
    * The timer fires at the hard-stop time, {@link shutdownHardStopAt}, which
-   * `shutdown` records before its first await. A handed-back job's delay is
+   * `shutdown` records before its first await. If a shutdown has already begun,
+   * this joins it and keeps its hard-stop time. A handed-back job's delay is
    * counted from that same time, so the delay ends a fixed margin after the
    * exit is due.
    */
   private async shutdownWithTimeout() {
     const totalMs = PsychicAppWorkers.getOrFail().shutdownTimeoutMs
 
-    this.shutdownHardStopAt = undefined
     const shuttingDown = this.shutdown()
     // recorded by shutdown() before its first await
     const hardStopAt = this.shutdownHardStopAt ?? Date.now() + totalMs
@@ -528,8 +546,29 @@ export class Background {
    * If a worker has still not finished closing by step 5, its Redis
    * connections are not quit. The process exit drops them instead (see
    * bullmq #4831).
+   *
+   * {@link work} calls this for you on SIGTERM, SIGINT and a fatal error. Call
+   * it yourself when a worker process catches an error while it starts, before
+   * it exits. It does not exit the process, and it can run past
+   * `shutdownTimeoutMs`, for example when a hook hangs. So also set a timer that
+   * exits the process. Step 5 of
+   * {@link PsychicAppWorkers.requireBackgroundableDecorator} shows the code.
+   *
+   * A worker process shuts down once. Calling this again, or a SIGTERM that
+   * arrives during the shutdown, joins the shutdown that has already begun. The
+   * hooks run once, the time limit counts from the first call, and every caller
+   * gets the same result.
    */
   public async shutdown() {
+    await (this.shutdownBegun ??= this.runShutdown())
+  }
+
+  /**
+   * @internal
+   *
+   * runs the steps {@link shutdown} documents. Only `shutdown` calls it.
+   */
+  private async runShutdown() {
     const psychicWorkersApp = PsychicAppWorkers.getOrFail()
     // before any await: shutdownWithTimeout reads it to time the process exit
     const hardStopAt = (this.shutdownHardStopAt = Date.now() + psychicWorkersApp.shutdownTimeoutMs)
@@ -1015,6 +1054,9 @@ export class Background {
   private buildRecordedWorkers() {
     if (this.workersActivated) return
     this.workersActivated = true
+    // a shutdown begun before now has no workers to close. If a later one joined
+    // it, the process would exit with jobs still running, and they would stall
+    this.shutdownBegun = undefined
 
     for (const [queue, record] of this.queueWorkerRecords) {
       if (!record.workerConnection) {
@@ -1207,23 +1249,19 @@ export class Background {
       jobConfig?: BackgroundJobConfig<any>
     },
   ) {
+    const jobData = { globalName, method, args }
+    if (PsychicAppWorkers.getOrFail().requireBackgroundableDecorator)
+      refuseUnrunnableMethod(ObjectClass, jobData, 'class')
+
     this.connect()
 
-    await this._addToQueue(
-      `BackgroundJobQueueStaticJob`,
-      {
-        globalName,
-        method,
-        args,
-      },
-      {
-        delaySeconds,
-        jobId,
-        jobConfig,
-        groupId: this.jobConfigToGroupId(jobConfig),
-        priority: this.jobConfigToPriority(jobConfig),
-      },
-    )
+    await this._addToQueue(`BackgroundJobQueueStaticJob`, jobData, {
+      delaySeconds,
+      jobId,
+      jobConfig,
+      groupId: this.jobConfigToGroupId(jobConfig),
+      priority: this.jobConfigToPriority(jobConfig),
+    })
   }
 
   /**
@@ -1256,6 +1294,10 @@ export class Background {
       scheduleOpts?: JobSchedulerTemplateOptions
     },
   ) {
+    const jobData = { globalName, method, args }
+    if (PsychicAppWorkers.getOrFail().requireBackgroundableDecorator)
+      refuseUnrunnableMethod(ObjectClass, jobData, 'class')
+
     this.connect()
 
     const schedulerId = this.jobSchedulerId(globalName, method)
@@ -1279,11 +1321,7 @@ export class Background {
             this.mapPriorityWordToPriorityNumber(this.jobConfigToPriority(jobConfig)),
         },
 
-        data: {
-          globalName,
-          method,
-          args,
-        },
+        data: jobData,
       },
     )
   }
@@ -1376,24 +1414,24 @@ export class Background {
       jobConfig?: BackgroundJobConfig<any>
     },
   ) {
+    const jobData = {
+      id: modelInstance.primaryKeyValue() as string | number,
+      globalName: (modelInstance.constructor as typeof Dream).globalName,
+      method,
+      args,
+    }
+    if (PsychicAppWorkers.getOrFail().requireBackgroundableDecorator)
+      refuseUnrunnableMethod(modelInstance, jobData, 'model instance')
+
     this.connect()
 
-    await this._addToQueue(
-      'BackgroundJobQueueModelInstanceJob',
-      {
-        id: modelInstance.primaryKeyValue() as string | number,
-        globalName: (modelInstance.constructor as typeof Dream).globalName,
-        method,
-        args,
-      },
-      {
-        delaySeconds,
-        jobId,
-        jobConfig,
-        groupId: this.jobConfigToGroupId(jobConfig),
-        priority: this.jobConfigToPriority(jobConfig),
-      },
-    )
+    await this._addToQueue('BackgroundJobQueueModelInstanceJob', jobData, {
+      delaySeconds,
+      jobId,
+      jobConfig,
+      groupId: this.jobConfigToGroupId(jobConfig),
+      priority: this.jobConfigToPriority(jobConfig),
+    })
   }
 
   // should be private, but public so we can test
@@ -1599,9 +1637,10 @@ export class Background {
 
   /**
    * runs the app code a job names. The code is passed the job, as a
-   * `PsychicJob`, as its last argument. A job that arrives without a `signal`
-   * (one run inline or by `WorkerTestUtils`) is given a signal that never
-   * aborts.
+   * `PsychicJob`, as its last argument, unless the method is marked
+   * `@Backgroundable` without `jobParam: true`. A job that arrives without a
+   * `signal` (one run inline or by `WorkerTestUtils`) is given a signal that
+   * never aborts.
    *
    * Job data is not trusted to name just any method, since anyone who can write
    * to the queue can write it. The class must extend a workers base class
@@ -1614,7 +1653,10 @@ export class Background {
    * or may have moved a service to the other service base class, where a name
    * such as `schedule` is free for the app to use. What is left to a queue
    * writer is any method the app declares on such a class, private ones
-   * included, with any arguments.
+   * included, with any arguments. With
+   * {@link PsychicAppWorkers.requireBackgroundableDecorator} on, it is only a
+   * method the app marks `@Backgroundable`. An unmarked one is refused with an
+   * ordinary error, because a newer release may mark it.
    *
    * The class and the framework's names are checked before a model instance
    * job's record is loaded. A record that is gone then completes the job
@@ -1626,6 +1668,7 @@ export class Background {
     const jobData = job.data as BackgroundJobData
     const { id, globalName } = jobData
     const args = jobData.args as unknown[]
+    const requireDecorator = PsychicAppWorkers.getOrFail().requireBackgroundableDecorator
     let objectClass: object | undefined
     let dreamClass: typeof Dream | undefined
 
@@ -1638,9 +1681,9 @@ export class Background {
         if (!objectClass) throw new NoClassForSpecifiedGlobalName(globalName)
 
         const boundary = frameworkBoundary(objectClass, jobData, 'class')
-        const classMethod = appDeclaredMethod(objectClass, boundary, jobData)
+        const { jobMethod, jobParam } = jobMethodToRun(objectClass, boundary, jobData, { requireDecorator })
 
-        await classMethod.apply(objectClass, [...args, job])
+        await jobMethod.apply(objectClass, jobParam ? [...args, job] : args)
         break
       }
 
@@ -1656,9 +1699,9 @@ export class Background {
         const modelInstance = await dreamClass.connection('primary').find(id)
         if (!modelInstance) return
 
-        const instanceMethod = appDeclaredMethod(modelInstance, boundary, jobData)
+        const { jobMethod, jobParam } = jobMethodToRun(modelInstance, boundary, jobData, { requireDecorator })
 
-        await instanceMethod.apply(modelInstance, [...args, job])
+        await jobMethod.apply(modelInstance, jobParam ? [...args, job] : args)
         break
       }
     }

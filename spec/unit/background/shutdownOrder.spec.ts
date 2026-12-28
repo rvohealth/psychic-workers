@@ -143,6 +143,117 @@ describe('Background#shutdown order and total time', () => {
     })
   })
 
+  context('when a second shutdown is asked for', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    function holdAHookOpen() {
+      let hookRuns = 0
+      let releaseHook!: () => void
+      const hookReleased = new Promise<void>(resolve => (releaseHook = resolve))
+      PsychicAppWorkers.getOrFail().on('workers:shutdown', () => {
+        hookRuns++
+        return hookReleased
+      })
+
+      return { hookRuns: () => hookRuns, releaseHook }
+    }
+
+    it('joins the shutdown a failed start began: each step runs once, and the failed start still exits 1', async () => {
+      const { hookRuns, releaseHook } = holdAHookOpen()
+      releaseWorkers()
+
+      const failedStart = backgroundInstance.shutdown().then(() => process.exit(1))
+      await vi.waitFor(() => expect(hookRuns()).toEqual(1))
+
+      handlers['SIGTERM']!()
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(hookRuns()).toEqual(1)
+      expect(exitSpy).not.toHaveBeenCalled()
+
+      releaseHook()
+      await failedStart
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledTimes(2))
+      // the first exit is the one that ends a real process
+      expect(exitSpy.mock.calls[0]).toEqual([1])
+      expect(events).toEqual([
+        'worker 0 close',
+        'worker 1 close',
+        'worker 0 closed',
+        'worker 1 closed',
+        'hook',
+        'redis quit',
+        'redis quit',
+        'db close',
+      ])
+    })
+
+    it('keeps the first deadline', async () => {
+      vi.useFakeTimers()
+      holdAHookOpen()
+      releaseWorkers()
+
+      void backgroundInstance.shutdown()
+      await vi.advanceTimersByTimeAsync(4000)
+      handlers['SIGTERM']!()
+
+      await vi.advanceTimersByTimeAsync(PsychicAppWorkers.getOrFail().shutdownTimeoutMs - 4001)
+      expect(exitSpy).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(exitSpy).toHaveBeenCalledWith(1)
+    })
+
+    it('rejects for every caller when the shutdown rejects', async () => {
+      let hookRuns = 0
+      PsychicAppWorkers.getOrFail().on('workers:shutdown', () => {
+        hookRuns++
+        throw new Error('hook failure')
+      })
+      releaseWorkers()
+
+      const results = await Promise.allSettled([backgroundInstance.shutdown(), backgroundInstance.shutdown()])
+      const afterItSettled = await Promise.allSettled([backgroundInstance.shutdown()])
+
+      expect([...results, ...afterItSettled].map(result => result.status)).toEqual([
+        'rejected',
+        'rejected',
+        'rejected',
+      ])
+      expect(hookRuns).toEqual(1)
+    })
+
+    it('exits 1 when a crash joins the shutdown a signal began', async () => {
+      const { hookRuns, releaseHook } = holdAHookOpen()
+      releaseWorkers()
+
+      handlers['SIGTERM']!()
+      await vi.waitFor(() => expect(hookRuns()).toEqual(1))
+      handlers['uncaughtException']!(new Error('a crash during the shutdown'))
+      releaseHook()
+
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledTimes(2))
+      expect(hookRuns()).toEqual(1)
+      expect(exitSpy.mock.calls).toEqual([[1], [1]])
+    })
+
+    // the earlier shutdown had no workers to close, so joining it would exit
+    // with this instance's jobs still running, and they would stall
+    it('closes workers that were started after an earlier shutdown', async () => {
+      const lateStarter = new Background()
+      vi.spyOn(closeDbConnectionsOf(lateStarter), 'closeDbConnections').mockResolvedValue(undefined)
+      await lateStarter.shutdown()
+
+      lateStarter.work()
+      const closes = lateStarter.workers.map(worker => vi.spyOn(worker, 'close'))
+      expect(closes).toHaveLength(2)
+
+      handlers['SIGTERM']!()
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0))
+      for (const close of closes) expect(close).toHaveBeenCalledTimes(1)
+    })
+  })
+
   context('the total-time setting', () => {
     it('defaults to 15000 ms', () => {
       expect(PsychicAppWorkers.getOrFail().shutdownTimeoutMs).toEqual(15000)

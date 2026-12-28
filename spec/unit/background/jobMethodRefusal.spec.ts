@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { Job, Queue, UnrecoverableError, Worker } from 'bullmq'
-import { Background, background, PsychicAppWorkers } from '../../../src/package-exports/index.js'
+import {
+  Background,
+  background,
+  Backgroundable,
+  PsychicAppWorkers,
+} from '../../../src/package-exports/index.js'
+import { markBackgroundable } from '../../../src/background/helpers/backgroundableMarks.js'
 import * as publicErrors from '../../../src/package-exports/errors.js'
 import { PsychicBackgroundSimpleOptions } from '../../../src/psychic-app-workers/index.js'
 import { BackgroundJobData, JobTypes, PsychicBackgroundOptions } from '../../../src/types/background.js'
@@ -417,6 +423,170 @@ describe('the methods a job may name', () => {
     })
   })
 
+  context('a getter that returns a function', () => {
+    const read = vi.fn()
+    const ran = vi.fn()
+
+    class Service extends ApplicationBackgroundedService {
+      public static get getter() {
+        read()
+        return ran
+      }
+    }
+    class Model extends User {
+      public get getter() {
+        read()
+        return ran
+      }
+    }
+
+    async function runBoth(run: (job: Job) => Promise<unknown>) {
+      const user = await createUser()
+      await registered(Service, async () => {
+        await run(staticJob(GLOBAL_NAME, 'getter'))
+      })
+      await registered(Model, async () => {
+        await run(instanceJob(GLOBAL_NAME, user.id, 'getter'))
+      })
+    }
+
+    it('is run as before, with requireBackgroundableDecorator off', async () => {
+      await runBoth(job => background.doWork(job))
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(ran).toHaveBeenCalledTimes(2)
+    })
+
+    it('is refused, with retries, without being read, with requireBackgroundableDecorator on', async () => {
+      PsychicAppWorkers.getOrFail().set('requireBackgroundableDecorator', true)
+
+      await runBoth(async job => {
+        const error = await expectRefusedWithRetries(job)
+        expect(error.message).toContain('that class declares no method of that name')
+        expect(error.message).not.toContain('@Backgroundable')
+      })
+      expect(read).not.toHaveBeenCalled()
+      expect(ran).not.toHaveBeenCalled()
+    })
+  })
+
+  context('with requireBackgroundableDecorator on', () => {
+    const ran = vi.fn()
+    const NOT_MARKED = 'it is not marked with @Backgroundable'
+
+    class Service extends ApplicationBackgroundedService {
+      @Backgroundable()
+      public static marked(arg: string) {
+        ran('Service.marked', arg)
+      }
+
+      public static unmarked() {
+        ran('Service.unmarked')
+      }
+    }
+    class Scheduled extends ApplicationScheduledService {
+      @Backgroundable()
+      public static marked(arg: string) {
+        ran('Scheduled.marked', arg)
+      }
+
+      public static unmarked() {
+        ran('Scheduled.unmarked')
+      }
+    }
+    class Model extends User {
+      @Backgroundable()
+      public static marked(arg: string) {
+        ran('Model.marked', arg)
+      }
+
+      public static unmarked() {
+        ran('Model.unmarked')
+      }
+
+      @Backgroundable()
+      public marked(arg: string) {
+        ran('Model#marked', arg)
+      }
+
+      public unmarked() {
+        ran('Model#unmarked')
+      }
+    }
+
+    beforeEach(() => {
+      PsychicAppWorkers.getOrFail().set('requireBackgroundableDecorator', true)
+    })
+
+    it('runs a marked method, and refuses an unmarked one with retries', async () => {
+      const user = await createUser()
+
+      for (const [klass, name] of [
+        [Service, 'Service.marked'],
+        [Scheduled, 'Scheduled.marked'],
+        [Model, 'Model.marked'],
+      ] as const) {
+        await registered(klass, async () => {
+          await background.doWork(staticJob(GLOBAL_NAME, 'marked', 'a'))
+          expect(ran.mock.lastCall).toEqual([name, 'a'])
+
+          const error = await expectRefusedToRunUnmarked(staticJob(GLOBAL_NAME, 'unmarked'))
+          expect(error).not.toBeInstanceOf(UnrecoverableError)
+        })
+      }
+
+      await registered(Model, async () => {
+        await background.doWork(instanceJob(GLOBAL_NAME, user.id, 'marked', 'a'))
+        expect(ran.mock.lastCall).toEqual(['Model#marked', 'a'])
+
+        await expectRefusedToRunUnmarked(instanceJob(GLOBAL_NAME, user.id, 'unmarked'))
+      })
+
+      expect(ran).toHaveBeenCalledTimes(4)
+    })
+
+    it('says how to mark the method, and what else can explain the job', async () => {
+      await registered(Service, async () => {
+        const error = await expectRefusedToRunUnmarked(staticJob(GLOBAL_NAME, 'unmarked'))
+        const message = error.message.replace(/\s+/g, ' ')
+
+        expect(message).toContain('add `@Backgroundable()` above `unmarked`')
+        expect(message).toContain('`@Backgroundable({ jobParam: true })` if its final parameter is the job')
+        expect(message).toContain(
+          'If your current code already marks it, this worker is running an older release than the process that enqueued the job',
+        )
+        expect(message).toContain('unschedule it')
+      })
+    })
+
+    it('keeps the message and the retries of every other refusal', async () => {
+      const user = await createUser()
+
+      await registered(Model, async () => {
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'create'))
+        await expectRefusedForGood(instanceJob(GLOBAL_NAME, user.id, 'destroy'))
+      })
+      await registered(Service, async () => {
+        await expectRefusedForGood(staticJob(GLOBAL_NAME, 'setGlobalName', 'Renamed'))
+        for (const [method, reason] of [
+          ['background', '`background` belongs to BaseBackgroundedService'],
+          ['umarked', 'that class declares no method of that name'],
+          ['call', 'that class declares no method of that name'],
+        ] as const) {
+          const error = await expectRefusedWithRetries(staticJob(GLOBAL_NAME, method))
+          expect(error.message).toContain(reason)
+          expect(error.message).not.toContain(NOT_MARKED)
+        }
+      })
+    })
+
+    async function expectRefusedToRunUnmarked(job: Job) {
+      const error = await errorFrom(job)
+      expect(error.name).not.toEqual('UnrecoverableError')
+      expect(error.message).toContain(`Refused to run \`unmarked\` on "${GLOBAL_NAME}": ${NOT_MARKED}`)
+      return error
+    }
+  })
+
   it('exports no error for a refusal: an app has no reason to throw or catch one', () => {
     expect(Object.keys(publicErrors).sort()).toEqual([
       'NoClassForSpecifiedGlobalName',
@@ -485,6 +655,101 @@ describe('the methods a job may name', () => {
       assert(job)
       return { job, failures }
     }
+
+    context('with requireBackgroundableDecorator on', () => {
+      const ran = vi.fn()
+
+      beforeEach(() => {
+        PsychicAppWorkers.getOrFail().set('requireBackgroundableDecorator', true)
+      })
+
+      it('completes a job for a marked method', async () => {
+        class Service extends ApplicationBackgroundedService {
+          @Backgroundable()
+          public static marked(...args: [arg: string]) {
+            ran(...args)
+          }
+        }
+
+        await registered(Service, async () => {
+          const { job, failures } = await settled({ globalName: GLOBAL_NAME, method: 'marked', args: ['a'] })
+
+          expect(failures).toEqual([])
+          expect(await job.getState()).toEqual('completed')
+          expect(ran.mock.calls).toEqual([['a']])
+        })
+      })
+
+      it('refuses a job for an unmarked method on every attempt, and never runs it', async () => {
+        class Service extends ApplicationBackgroundedService {
+          public static unmarked() {
+            ran()
+          }
+        }
+
+        await registered(Service, async () => {
+          const { job, failures } = await settled({ globalName: GLOBAL_NAME, method: 'unmarked', args: [] })
+
+          expect(await job.getState()).toEqual('failed')
+          expect(job.attemptsMade).toEqual(ATTEMPTS)
+          expect(failures).toHaveLength(ATTEMPTS)
+          expect(job.failedReason).toContain('it is not marked with @Backgroundable')
+        })
+        expect(ran).not.toHaveBeenCalled()
+      })
+
+      // a worker still on the old release takes a job for a method only the new
+      // release marks
+      it('completes a job for an unmarked method on a retry that finds it marked', async () => {
+        class Service extends ApplicationBackgroundedService {
+          public static markedLater() {
+            ran()
+          }
+        }
+
+        await registered(Service, async () => {
+          const { job, failures } = await settled(
+            { globalName: GLOBAL_NAME, method: 'markedLater', args: [] },
+            () => markBackgroundable(Service, 'static', 'markedLater', { jobParam: false }),
+          )
+
+          expect(failures).toHaveLength(1)
+          expect(await job.getState()).toEqual('completed')
+          expect(ran).toHaveBeenCalledTimes(1)
+        })
+      })
+
+      // `setGlobalName` is a name a worker refuses for good, with an error that
+      // ends the retries of the job it is thrown in
+      it.each(['unmarked', 'noSuchMethod', 'setGlobalName'])(
+        'keeps retrying a job whose method backgrounds `%s`, which is refused',
+        async refused => {
+          class Service extends ApplicationBackgroundedService {
+            @Backgroundable()
+            public static async outer(method: string) {
+              ran()
+              await this.background(method as 'unmarked')
+            }
+
+            public static unmarked() {}
+          }
+
+          await registered(Service, async () => {
+            const { job, failures } = await settled({
+              globalName: GLOBAL_NAME,
+              method: 'outer',
+              args: [refused],
+            })
+
+            expect(job.attemptsMade).toEqual(ATTEMPTS)
+            expect(failures).toHaveLength(ATTEMPTS)
+            for (const failure of failures)
+              expect(failure).toContain(`Refused to background or schedule \`${refused}\``)
+          })
+          expect(ran).toHaveBeenCalledTimes(ATTEMPTS)
+        },
+      )
+    })
 
     it('fails `create` at once, without a retry', async () => {
       const { job, failures } = await settled({
