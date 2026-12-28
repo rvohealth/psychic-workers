@@ -74,6 +74,15 @@ function accepted() {
     public static async enqueuesItself(id: string) {
       return await this.background('enqueuesItself', id)
     }
+
+    @Backgroundable()
+    public static typedThis(this: typeof Service, a: string) {}
+
+    @Backgroundable()
+    public static genericThis<T extends typeof Service>(this: T, a: string) {}
+
+    @Backgroundable({ jobParam: true })
+    public static typedThisWithJob(this: typeof Service, a: string, job: PsychicJob) {}
   }
 
   class Child extends Service {
@@ -98,6 +107,22 @@ function accepted() {
 
     @Backgroundable()
     public static onGenericClass(a: string) {}
+  }
+
+  // only the other service base class uses the name `schedule`
+  class ServiceWithSchedule extends ApplicationBackgroundedService {
+    @Backgroundable()
+    public static async schedule() {
+      return Promise.resolve()
+    }
+  }
+
+  class ServiceWithLooseSchedule extends ApplicationBackgroundedService {
+    @Backgroundable()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    public static async schedule(...args: any[]): Promise<any> {
+      return Promise.resolve()
+    }
   }
 
   class ScheduledService extends ApplicationScheduledService {
@@ -125,6 +150,12 @@ function accepted() {
     public async onARecordWithJob(a: string, job: PsychicJob) {
       return Promise.resolve(this.onARecord(a))
     }
+
+    @Backgroundable()
+    public typedThis(this: Model, a: string) {}
+
+    @Backgroundable({ jobParam: true })
+    public genericThisWithJob<T extends Model>(this: T, a: string, job: PsychicJob) {}
   }
 
   abstract class AbstractModel extends User {
@@ -133,7 +164,7 @@ function accepted() {
   }
 }
 
-function rejected(jobParam: boolean) {
+function rejected(jobParam: boolean, optionalJobParam: { jobParam?: true }) {
   // @ts-expect-error the decorator goes above a method
   @Backgroundable()
   class DecoratedClass extends ApplicationBackgroundedService {}
@@ -287,6 +318,18 @@ function rejected(jobParam: boolean) {
     // @ts-expect-error a value the compiler cannot check
     @Backgroundable({ jobParam })
     public static notALiteral(job: PsychicJob) {}
+
+    // @ts-expect-error options that may leave `jobParam` out
+    @Backgroundable(optionalJobParam)
+    public static optionalOption(job: PsychicJob) {}
+
+    // @ts-expect-error a type argument in place of the option
+    @Backgroundable<true>()
+    public static typeArgument(job: PsychicJob) {}
+
+    // @ts-expect-error takes the job without `jobParam: true`
+    @Backgroundable()
+    public static typedThis(this: typeof JobParam, job: PsychicJob) {}
   }
 
   class ModelJobParam extends User {
