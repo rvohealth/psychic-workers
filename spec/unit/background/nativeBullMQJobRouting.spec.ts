@@ -36,7 +36,7 @@ describe('Background#queueInstance routing in native BullMQ mode', () => {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async function background(jobConfig: BackgroundJobConfig<any>) {
-    await backgroundInstance.staticMethod(DummyService, 'classRunInBG', {
+    await backgroundInstance['staticMethod'](DummyService, 'classRunInBG', {
       globalName: 'services/DummyService',
       args: ['bottlearum'],
       jobConfig,
@@ -84,7 +84,7 @@ describe('Background#queueInstance routing in native BullMQ mode', () => {
     })
 
     it('routes a scheduled job to the named queue identified by `queue`', async () => {
-      await backgroundInstance.scheduledMethod(DummyService, '* * * * *', 'classRunInBG', {
+      await backgroundInstance['scheduledMethod'](DummyService, '* * * * *', 'classRunInBG', {
         globalName: 'services/DummyService',
         args: ['bottlearum'],
         jobConfig: { queue: 'beta' },

@@ -53,7 +53,7 @@ describe('unscheduling a scheduled job', () => {
       const id = DefaultDummyScheduledService.unscheduleId('classRunInBg')
       expect(id).toEqual('services/DefaultDummyScheduledService:classRunInBg')
 
-      await backgroundInstance.scheduledMethod(DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await backgroundInstance['scheduledMethod'](DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: DefaultDummyScheduledService.globalName,
       })
 
@@ -86,7 +86,7 @@ describe('unscheduling a scheduled job', () => {
 
   describe('Background#unschedule', () => {
     it('removes a scheduled job and reports that it did', async () => {
-      await backgroundInstance.scheduledMethod(DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await backgroundInstance['scheduledMethod'](DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: DefaultDummyScheduledService.globalName,
       })
       expect(queuesNamed()[0]!.jobSchedulers).toHaveLength(1)
@@ -102,7 +102,7 @@ describe('unscheduling a scheduled job', () => {
     })
 
     it('finds the job in a named workstream, even though it was never routed there', async () => {
-      await backgroundInstance.scheduledMethod(DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await backgroundInstance['scheduledMethod'](DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: DefaultDummyScheduledService.globalName,
         jobConfig: { workstream: 'alpha' },
       })
@@ -125,7 +125,7 @@ describe('unscheduling a scheduled job', () => {
     })
 
     it('leaves other scheduled jobs alone', async () => {
-      await backgroundInstance.scheduledMethod(DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
+      await backgroundInstance['scheduledMethod'](DefaultDummyScheduledService, '* * * * *', 'classRunInBg', {
         globalName: DefaultDummyScheduledService.globalName,
       })
 

@@ -47,7 +47,7 @@ describe('a debounced job that outpaces its queue’s rate limit', () => {
     backgroundInstance: Background,
     opts: { delaySeconds: number; jobId?: string | undefined; workstream?: string },
   ) {
-    return backgroundInstance.staticMethod({ name: 'DummyService' }, 'classRunInBG', {
+    return backgroundInstance['staticMethod']({ name: 'DummyService' }, 'classRunInBG', {
       globalName: 'DummyService',
       delaySeconds: opts.delaySeconds,
       jobId: opts.jobId,

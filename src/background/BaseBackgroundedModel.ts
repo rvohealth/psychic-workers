@@ -60,7 +60,7 @@ export default class BaseBackgroundedModel extends Dream {
   >(this: T, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseBackgroundedModel = this as typeof BaseBackgroundedModel
 
-    return await background.staticMethod(safeThis, methodName, {
+    return await background['staticMethod'](safeThis, methodName, {
       globalName: safeThis.globalName,
       args,
       jobConfig: safeThis.backgroundJobConfig,
@@ -106,7 +106,7 @@ export default class BaseBackgroundedModel extends Dream {
   >(this: T, delay: DelayedJobOpts, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseBackgroundedModel = this as typeof BaseBackgroundedModel
 
-    return await background.staticMethod(safeThis, methodName, {
+    return await background['staticMethod'](safeThis, methodName, {
       globalName: safeThis.globalName,
       delaySeconds: durationToSeconds(delay),
       jobId: delay.jobId,
@@ -154,7 +154,7 @@ export default class BaseBackgroundedModel extends Dream {
   >(this: T, opts: BackgroundWithOpts, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: typeof BaseBackgroundedModel = this as typeof BaseBackgroundedModel
 
-    return await background.staticMethod(safeThis, methodName, {
+    return await background['staticMethod'](safeThis, methodName, {
       globalName: safeThis.globalName,
       ...(opts.delay ? { delaySeconds: durationToSeconds(opts.delay), jobId: opts.delay.jobId } : {}),
       args,
@@ -202,7 +202,7 @@ export default class BaseBackgroundedModel extends Dream {
   >(this: T, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: BaseBackgroundedModel = this as BaseBackgroundedModel
 
-    return await background.modelInstanceMethod(safeThis, methodName, {
+    return await background['modelInstanceMethod'](safeThis, methodName, {
       args,
       jobConfig: safeThis.backgroundJobConfig,
     })
@@ -248,7 +248,7 @@ export default class BaseBackgroundedModel extends Dream {
   >(this: T, delay: DelayedJobOpts, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: BaseBackgroundedModel = this as BaseBackgroundedModel
 
-    return await background.modelInstanceMethod(safeThis, methodName, {
+    return await background['modelInstanceMethod'](safeThis, methodName, {
       args,
       delaySeconds: durationToSeconds(delay),
       jobId: delay.jobId,
@@ -296,7 +296,7 @@ export default class BaseBackgroundedModel extends Dream {
   >(this: T, opts: BackgroundWithOpts, methodName: MethodName, ...args: MethodArgs) {
     const safeThis: BaseBackgroundedModel = this as BaseBackgroundedModel
 
-    return await background.modelInstanceMethod(safeThis, methodName, {
+    return await background['modelInstanceMethod'](safeThis, methodName, {
       args,
       ...(opts.delay ? { delaySeconds: durationToSeconds(opts.delay), jobId: opts.delay.jobId } : {}),
       jobConfig: mergeBackgroundWithOptsIntoJobConfig(safeThis.backgroundJobConfig, opts),

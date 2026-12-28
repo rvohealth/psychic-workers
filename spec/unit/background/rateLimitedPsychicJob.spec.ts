@@ -374,7 +374,7 @@ describe('RateLimitedPsychicJob', () => {
         new RateLimitedPsychicJob({ pauseQueueForSeconds: PAUSE_QUEUE_FOR_SECONDS }),
       )
 
-      return backgroundInstance.staticMethod(DummyService, 'classRunInBG', {
+      return backgroundInstance['staticMethod'](DummyService, 'classRunInBG', {
         globalName: DummyService.globalName,
         args: ['howyadoin'],
         jobConfig,

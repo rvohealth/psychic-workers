@@ -75,7 +75,7 @@ describe('priority on a BullMQ Pro queue', () => {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async function enqueue(jobConfig: BackgroundJobConfig<any>) {
-    await backgroundInstance.staticMethod(DummyService, 'classRunInBG', {
+    await backgroundInstance['staticMethod'](DummyService, 'classRunInBG', {
       globalName: 'services/DummyService',
       args: ['bottlearum'],
       jobConfig,

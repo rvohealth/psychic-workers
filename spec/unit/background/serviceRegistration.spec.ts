@@ -11,6 +11,7 @@ import WorkerTestUtils from '../../../src/test-utils/WorkerTestUtils.js'
 import { BackgroundJobConfig } from '../../../src/types/background.js'
 import DefaultDummyScheduledService from '../../../test-app/src/app/services/DefaultDummyScheduledService.js'
 import DummyService from '../../../test-app/src/app/services/DummyService.js'
+import withRegisteredServices from '../../helpers/withRegisteredServices.js'
 
 const entryPoints = [
   {
@@ -45,33 +46,6 @@ const serviceBases: { name: string; Base: RegistrableServiceBase }[] = [
   { name: 'BaseBackgroundedService', Base: BaseBackgroundedService },
   { name: 'BaseScheduledService', Base: BaseScheduledService },
 ]
-
-/**
- * registers the given classes in the psychic app's service registry, the way
- * psychic's service loader would, runs the block, then restores whatever was
- * registered under those names before
- */
-async function withRegisteredServices(
-  registrations: Record<string, { setGlobalName(globalName: string): void }>,
-  block: () => Promise<void>,
-) {
-  const services = PsychicAppWorkers.getOrFail().psychicApp.services
-  const previous: Record<string, unknown> = {}
-  for (const [globalName, serviceClass] of Object.entries(registrations)) {
-    previous[globalName] = services[globalName]
-    serviceClass.setGlobalName(globalName)
-    services[globalName] = serviceClass
-  }
-
-  try {
-    await block()
-  } finally {
-    for (const globalName of Object.keys(registrations)) {
-      if (previous[globalName] === undefined) delete services[globalName]
-      else services[globalName] = previous[globalName]
-    }
-  }
-}
 
 describe('service registration', () => {
   for (const { name, Base } of serviceBases) {
