@@ -1,0 +1,118 @@
+import type { Job } from 'bullmq'
+import type { FunctionPropertyNames } from '../types/utils.js'
+import type BaseBackgroundedModel from './BaseBackgroundedModel.js'
+import type BaseBackgroundedService from './BaseBackgroundedService.js'
+import type BaseScheduledService from './BaseScheduledService.js'
+import { markBackgroundable } from './helpers/backgroundableMarks.js'
+
+/**
+ * Marks a method as one that may run as a background job. Write it above a
+ * public static method of a service that extends `BaseBackgroundedService` or
+ * `BaseScheduledService`, or above a public static or instance method of a
+ * model that extends `BaseBackgroundedModel`:
+ *
+ * ```ts
+ * import { Backgroundable } from '@rvoh/psychic-workers'
+ * import { PsychicJob } from '@rvoh/psychic-workers/types'
+ *
+ * export default class PlaceSync extends ApplicationBackgroundedService {
+ *   @Backgroundable()
+ *   public static async refreshPlace(placeId: string) {}
+ *
+ *   @Backgroundable({ jobParam: true })
+ *   public static async syncCity(cityId: string, job: PsychicJob) {}
+ * }
+ * ```
+ *
+ * A subclass inherits the mark and its options, even for a method it overrides
+ * without the decorator. To change the options, decorate the override too.
+ *
+ * The compiler refuses the decorator anywhere else, and says what to write
+ * instead. It also refuses a method whose name the base class or Dream already
+ * uses, and a method assigned as a property.
+ *
+ * @param opts.jobParam - (optional) set to `true` when the method's final parameter is its job, typed `PsychicJob` or BullMQ's `Job`. The compiler requires it on such a method, and refuses it on any other. Defaults to `false`.
+ */
+export default function Backgroundable<JobParam extends boolean = false>(opts: { jobParam?: JobParam } = {}) {
+  return function <Context extends DecoratorContext>(
+    _method: BackgroundableOrInstruction<Context, JobParam>,
+    context: Context,
+  ): void {
+    const methodContext = context as unknown as ClassMethodDecoratorContext
+    const jobParam: boolean = opts.jobParam ?? false
+
+    methodContext.addInitializer(function (this: unknown) {
+      const klass = methodContext.static ? (this as object) : (this as object).constructor
+      markBackgroundable(klass, methodContext.static ? 'static' : 'instance', methodContext.name, {
+        jobParam,
+      })
+    })
+  }
+}
+
+/**
+ * `unknown`, which accepts any method, when `@Backgroundable` is allowed where
+ * it is written. Otherwise a sentence that no method can be assigned to, so the
+ * compile error quotes it: "Argument of type ... is not assignable to parameter
+ * of type 'Make this method public. ...'".
+ */
+type BackgroundableOrInstruction<Context, JobParam extends boolean> = Context extends { kind: 'class' }
+  ? 'Write @Backgroundable above a method, not above the class.'
+  : Context extends ClassMethodDecoratorContext<infer This, infer Method>
+    ? [ReservedName<This>] extends [never]
+      ? This extends BaseBackgroundedService | BaseScheduledService
+        ? 'Make this method static. Only a model can run an instance method in the background.'
+        : 'Make this class extend BaseBackgroundedService, BaseScheduledService or BaseBackgroundedModel.'
+      : Context extends { name: keyof This }
+        ? Context extends { name: ReservedName<This> }
+          ? 'Rename this method. The class it extends already uses this name.'
+          : JobParamOrInstruction<FinalParameter<Method>, JobParam>
+        : 'Make this method public. A private or protected method cannot run in the background.'
+    : 'Write this as a method, such as `async myMethod() {}`. A property or accessor cannot run in the background.'
+
+type JobParamOrInstruction<Final extends 'job' | 'any' | 'other', JobParam extends boolean> =
+  // a `boolean` that is not known to be `true` or `false`
+  boolean extends JobParam
+    ? 'Write `jobParam: true`, or leave `jobParam` out. The compiler cannot check any other value.'
+    : JobParam extends true
+      ? Final extends 'other'
+        ? 'Make the final parameter the job, typed PsychicJob, or remove `jobParam: true`.'
+        : unknown
+      : Final extends 'job'
+        ? 'Write @Backgroundable({ jobParam: true }), or remove the job parameter.'
+        : unknown
+
+/**
+ * the method names that the class's workers base class or Dream declares, which
+ * `background` and `schedule` cannot run. `never` when there is no workers base
+ * class, or when `This` is an instance of a service.
+ *
+ * The two service base classes have the same instance type, so what tells them
+ * apart is a static method. `This extends typeof BaseBackgroundedService` would
+ * be simpler, but is false for an abstract class.
+ */
+type ReservedName<This> = This extends BaseBackgroundedModel
+  ? FunctionPropertyNames<BaseBackgroundedModel>
+  : This extends { prototype: BaseBackgroundedModel }
+    ? FunctionPropertyNames<typeof BaseBackgroundedModel>
+    : This extends Pick<typeof BaseScheduledService, 'prototype' | 'schedule'>
+      ? FunctionPropertyNames<typeof BaseScheduledService>
+      : This extends Pick<typeof BaseBackgroundedService, 'prototype' | 'background'>
+        ? FunctionPropertyNames<typeof BaseBackgroundedService>
+        : never
+
+/**
+ * what a method's final parameter is typed as. An optional one counts. One
+ * typed `any` could be the job or not.
+ */
+type FinalParameter<Method> = Method extends (...args: infer Args) => unknown
+  ? Required<Args> extends [...unknown[], infer Final]
+    ? 0 extends 1 & Final
+      ? 'any'
+      : [NonNullable<Final>] extends [never]
+        ? 'other'
+        : [NonNullable<Final>] extends [Job]
+          ? 'job'
+          : 'other'
+    : 'other'
+  : 'other'
