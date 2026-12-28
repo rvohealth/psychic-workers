@@ -128,10 +128,16 @@ export default class PsychicAppWorkers {
    *
    *    A mark takes effect at once, even with this setting off. A method marked
    *    `@Backgroundable()` is no longer passed its job. One that uses its job
-   *    needs `@Backgroundable({ jobParam: true })`, and the compiler says so when
-   *    the parameter is typed `PsychicJob` or `Job`. Check two cases yourself: a
-   *    job parameter typed `any`, and a subclass that overrides a marked method
-   *    without a decorator of its own.
+   *    needs `@Backgroundable({ jobParam: true })`, and the compiler says so only
+   *    when the parameter is typed `PsychicJob` or `Job`. Check two cases
+   *    yourself:
+   *
+   *    - a job parameter typed any other way: `any`, or part of the job, such as
+   *      `job?: Pick<PsychicJob, 'signal'>`. Type it `PsychicJob`, and mark the
+   *      method `@Backgroundable({ jobParam: true })`.
+   *    - a subclass that overrides a marked method without a decorator of its own.
+   *      If the override uses its job, give it its own
+   *      `@Backgroundable({ jobParam: true })`.
    *
    * 3. **Turn it on outside production, and run the specs:**
    *
@@ -164,6 +170,8 @@ export default class PsychicAppWorkers {
    *    `background.work()`, and call `background.shutdown()` before exiting:
    *
    *    ```ts
+   *    import { background, PsychicAppWorkers } from '@rvoh/psychic-workers'
+   *
    *    async function startWorkers() {
    *      await initializePsychicApp()
    *      await DailyReport.schedule('0 9 * * *', 'send')
@@ -173,10 +181,10 @@ export default class PsychicAppWorkers {
    *    startWorkers().catch(async (error: unknown) => {
    *      console.error('Failed to start the workers:', error)
    *
-   *      // exit on time even if the cleanup hangs. Use the app's shutdownTimeoutMs.
-   *      setTimeout(() => process.exit(1), 15000)
-   *
    *      try {
+   *        // exit on time even if the shutdown below hangs
+   *        setTimeout(() => process.exit(1), PsychicAppWorkers.getOrFail().shutdownTimeoutMs)
+   *
    *        await background.shutdown()
    *      } catch (shutdownError) {
    *        console.error('Failed to shut down cleanly:', shutdownError)
@@ -188,8 +196,8 @@ export default class PsychicAppWorkers {
    *    Running jobs get time to finish, and one that does not is moved back to
    *    its queue (see {@link PsychicAppWorkers.shutdownTimeoutMs}). With no job
    *    running, the process exits right after the cleanup. If the app failed
-   *    before the workers plugin was set up, `shutdown()` rejects, and the
-   *    process still exits 1.
+   *    before the workers plugin was set up, `getOrFail()` throws, and the
+   *    process exits 1 at once.
    *
    * 6. **Turn it on everywhere,** with `true`, and deploy.
    *

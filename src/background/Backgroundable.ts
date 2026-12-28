@@ -46,8 +46,10 @@ import { markBackgroundable } from './helpers/backgroundableMarks.js'
  *
  * The mark takes effect even when that setting is off. So adding a plain
  * `@Backgroundable()` to a method that uses its job takes the job away. The
- * compiler refuses that when the parameter is typed `PsychicJob` or `Job`. It
- * cannot tell when the parameter is typed `any`.
+ * compiler refuses that only when the parameter is typed `PsychicJob` or `Job`.
+ * So check every job parameter typed any other way: `any`, or part of the job,
+ * such as `job?: Pick<PsychicJob, 'signal'>`. Type it `PsychicJob`, and mark the
+ * method `@Backgroundable({ jobParam: true })`.
  *
  * A subclass inherits the mark and its options, even for a method it overrides
  * without the decorator. To change the options, decorate the override too. The
@@ -59,6 +61,20 @@ import { markBackgroundable } from './helpers/backgroundableMarks.js'
  * The compiler refuses the decorator anywhere else, and says what to write
  * instead. It also refuses a method whose name the base class or Dream already
  * uses, and a method assigned as a property.
+ *
+ * In one case the error does not say what to write: on a generic model, when the
+ * final parameter is typed as the class's own type parameter, such as
+ * `run(value: T)` on `Import<T>`. Leave that method unmarked. Override it in the
+ * subclass that says what `T` is, and mark the override:
+ *
+ * ```ts
+ * export default class CityImport extends Import<string> {
+ *   @Backgroundable()
+ *   public override async run(value: string) {
+ *     await super.run(value)
+ *   }
+ * }
+ * ```
  *
  * @param opts.jobParam - (optional) set to `true` when the method's final parameter is its job, typed `PsychicJob` or BullMQ's `Job`. The compiler requires it on such a method, and refuses it on any other. Write `jobParam: true`, or leave `jobParam` out. The compiler refuses a value it cannot be sure of, such as a `boolean` variable. Defaults to `false`.
  */
