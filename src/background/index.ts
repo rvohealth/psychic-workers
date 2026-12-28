@@ -44,6 +44,7 @@ import {
   WorkerQueueDescription,
   WorkstreamBackgroundJobConfig,
 } from '../types/background.js'
+import { backgroundableMark } from './helpers/backgroundableMarks.js'
 import backgroundQueues from './helpers/backgroundQueues.js'
 import { appDeclaredMethod, frameworkBoundary } from './helpers/jobMethods.js'
 import jobWithSignal from './helpers/jobWithSignal.js'
@@ -1599,9 +1600,10 @@ export class Background {
 
   /**
    * runs the app code a job names. The code is passed the job, as a
-   * `PsychicJob`, as its last argument. A job that arrives without a `signal`
-   * (one run inline or by `WorkerTestUtils`) is given a signal that never
-   * aborts.
+   * `PsychicJob`, as its last argument, unless the method is marked
+   * `@Backgroundable` without `jobParam: true`. A job that arrives without a
+   * `signal` (one run inline or by `WorkerTestUtils`) is given a signal that
+   * never aborts.
    *
    * Job data is not trusted to name just any method, since anyone who can write
    * to the queue can write it. The class must extend a workers base class
@@ -1640,7 +1642,9 @@ export class Background {
         const boundary = frameworkBoundary(objectClass, jobData, 'class')
         const classMethod = appDeclaredMethod(objectClass, boundary, jobData)
 
-        await classMethod.apply(objectClass, [...args, job])
+        const mark = backgroundableMark(objectClass, 'static', jobData.method!)
+
+        await classMethod.apply(objectClass, mark?.jobParam === false ? args : [...args, job])
         break
       }
 
@@ -1658,7 +1662,10 @@ export class Background {
 
         const instanceMethod = appDeclaredMethod(modelInstance, boundary, jobData)
 
-        await instanceMethod.apply(modelInstance, [...args, job])
+        // the record's own class, which can be a subclass of the job's
+        const mark = backgroundableMark(modelInstance.constructor, 'instance', jobData.method!)
+
+        await instanceMethod.apply(modelInstance, mark?.jobParam === false ? args : [...args, job])
         break
       }
     }

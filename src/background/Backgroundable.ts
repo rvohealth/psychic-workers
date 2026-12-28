@@ -24,8 +24,24 @@ import { markBackgroundable } from './helpers/backgroundableMarks.js'
  * }
  * ```
  *
+ * With `@Backgroundable()`, the method is passed only the arguments it was
+ * backgrounded or scheduled with. With `jobParam: true`, it is also passed its
+ * job, as its last argument. Ask for the job to:
+ *
+ * - log to it: `await job.log('halfway')`
+ * - notice a shutdown, and stop early: `if (job.signal.aborted) return`
+ * - tell whether this is the last attempt:
+ *   `job.attemptsMade + 1 >= (job.opts.attempts ?? 1)`
+ *
+ * A method that is not marked, on its own class or on a parent, is always passed
+ * its job.
+ *
  * A subclass inherits the mark and its options, even for a method it overrides
- * without the decorator. To change the options, decorate the override too.
+ * without the decorator. To change the options, decorate the override too. The
+ * compiler cannot check this: when the parent's method is marked
+ * `@Backgroundable()`, an override without the decorator is not given the job,
+ * even if it declares `job?: PsychicJob`. Such an override needs its own
+ * `@Backgroundable({ jobParam: true })`.
  *
  * The compiler refuses the decorator anywhere else, and says what to write
  * instead. It also refuses a method whose name the base class or Dream already

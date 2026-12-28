@@ -47,7 +47,10 @@ function accepted() {
     public static proJob(job: PsychicJob<JobProStandIn>) {}
 
     @Backgroundable({ jobParam: true })
-    public static optionalJob(a: string, job?: PsychicJob) {}
+    public static optionalPsychicJob(a: string, job?: PsychicJob) {}
+
+    @Backgroundable({ jobParam: true })
+    public static optionalBullMQJob(a: string, job?: Job) {}
 
     @Backgroundable({ jobParam: true })
     public static jobOrUndefined(a: string, job: PsychicJob | undefined) {}
@@ -77,6 +80,12 @@ function accepted() {
     // an override can add the job to its parent's parameters only as optional
     @Backgroundable({ jobParam: true })
     public static override noArguments(job?: PsychicJob) {}
+
+    // the compiler cannot see that this override inherits a mark that keeps the
+    // job from it
+    public static override generic<T extends string>(a: T, job?: PsychicJob) {
+      return a
+    }
   }
 
   abstract class AbstractService extends ApplicationBackgroundedService {
