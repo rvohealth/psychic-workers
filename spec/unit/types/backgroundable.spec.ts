@@ -13,7 +13,7 @@ import ApplicationScheduledService from '../../../test-app/src/app/services/Appl
  * `pnpm build`) is what runs them; a rejected case carries
  * `@ts-expect-error`, which fails the build if the line stops being an error.
  * Vitest strips types, so `pnpm uspec` passes this file whatever the types
- * say, and neither function below is ever called.
+ * say, and none of the functions below is ever called.
  */
 
 // BullMQ Pro is on a private registry and cannot be installed here. This
@@ -343,9 +343,80 @@ function rejected(jobParam: boolean, optionalJobParam: { jobParam?: true }) {
   }
 }
 
+class BackgroundedService extends ApplicationBackgroundedService {
+  @Backgroundable({ jobParam: true })
+  public static jobOrUndefined(a: string, job: PsychicJob | undefined) {}
+
+  @Backgroundable({ jobParam: true })
+  public static onlyJobOrUndefined(job: Job | undefined) {}
+
+  public static notMarked(a: string, job: PsychicJob | undefined) {}
+
+  @Backgroundable({ jobParam: true })
+  public static optionalJob(a: string, job?: PsychicJob) {}
+
+  @Backgroundable({ jobParam: true })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  public static finalAny(a: string, b: any) {}
+
+  @Backgroundable()
+  public static stringOrUndefined(a: string, b: string | undefined) {}
+}
+
+class ScheduledServiceWithJob extends ApplicationScheduledService {
+  @Backgroundable({ jobParam: true })
+  public static jobOrUndefined(a: string, job: PsychicJob | undefined) {}
+}
+
+class BackgroundedModel extends User {
+  @Backgroundable({ jobParam: true })
+  public static onTheClass(a: string, job: PsychicJob | undefined) {}
+
+  @Backgroundable({ jobParam: true })
+  public onARecord(a: string, job: PsychicJob | undefined) {}
+}
+
+/**
+ * The background calls leave out the same final parameter that
+ * `jobParam: true` asks for. So the caller never passes the job.
+ */
+async function enqueued(model: BackgroundedModel) {
+  await BackgroundedService.background('jobOrUndefined', 'a')
+  await BackgroundedService.backgroundWith({ priority: 'urgent' }, 'jobOrUndefined', 'a')
+  await BackgroundedService.background('onlyJobOrUndefined')
+  await BackgroundedService.background('notMarked', 'a')
+  await ScheduledServiceWithJob.schedule('* * * * *', 'jobOrUndefined', 'a')
+  await BackgroundedModel.background('onTheClass', 'a')
+  await model.background('onARecord', 'a')
+
+  // @ts-expect-error a placeholder would take the job's place
+  await BackgroundedService.background('jobOrUndefined', 'a', undefined)
+  // @ts-expect-error a placeholder would take the job's place
+  await BackgroundedService.background('notMarked', 'a', undefined)
+  // @ts-expect-error a placeholder would take the job's place
+  await ScheduledServiceWithJob.schedule('* * * * *', 'jobOrUndefined', 'a', undefined)
+  // @ts-expect-error a placeholder would take the job's place
+  await model.background('onARecord', 'a', undefined)
+  // @ts-expect-error every argument before the job is still required
+  await BackgroundedService.background('jobOrUndefined')
+
+  await BackgroundedService.background('optionalJob', 'a')
+
+  // `any` could be the job or not, so it stays an argument
+  await BackgroundedService.background('finalAny', 'a', 1)
+  // @ts-expect-error the `any` argument is required
+  await BackgroundedService.background('finalAny', 'a')
+
+  // `undefined` alone does not make a parameter the job
+  await BackgroundedService.background('stringOrUndefined', 'a', undefined)
+  // @ts-expect-error the last argument is required
+  await BackgroundedService.background('stringOrUndefined', 'a')
+}
+
 describe('@Backgroundable types', () => {
   it('are checked at compile time', () => {
     expect(accepted).toBeTypeOf('function')
     expect(rejected).toBeTypeOf('function')
+    expect(enqueued).toBeTypeOf('function')
   })
 })

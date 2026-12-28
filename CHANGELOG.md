@@ -23,6 +23,8 @@
     3. In production's Redis, remove the schedules whose method no longer exists or is not marked.
     4. Schedule before calling `background.work()`, and call `background.shutdown()` before exiting when a worker process fails to start. Otherwise the jobs it was running are left to stall.
     5. Turn the setting on everywhere.
+- fix: `background`, `backgroundWith`, `backgroundWithDelay` and `schedule` no longer ask the caller for a required final parameter typed `PsychicJob | undefined` or `Job | undefined`, or the same with `null`. They already left out one typed `PsychicJob` or `Job`.
+  - Upgrade note: a call that passes a placeholder for that parameter, such as `background('syncCity', cityId, undefined)`, stops compiling. Drop the placeholder: `background('syncCity', cityId)`. The placeholder was already keeping the job from the method, because it took the job's place.
 - maintenance: update Vite to 8.4.6, the first Vite 8 release that compiles standard decorators, so that this repository's specs can use them. Vite is only a development dependency here, so apps are not affected.
 
 ## 2.11.0

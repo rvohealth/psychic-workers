@@ -224,19 +224,36 @@ export type PsychicBackgroundedServiceInstanceMethods<T extends BaseBackgrounded
   FunctionPropertyNames<BaseBackgroundedService>
 >
 
-type OmitJobFromEndOfArguments<Original extends unknown[]> = Original extends [Job]
-  ? // this [string] check after [Job] check is in case the backgrounded method accepts
-    // an argument typed as `any`
-    Original extends [string]
-    ? Original
-    : []
-  : Original extends [...infer Rest, Job]
-    ? // this string check after Job check is in case the backgrounded method accepts
-      // an argument typed as `any`
-      Original extends [...unknown[], string]
-      ? Original
-      : Rest
+/**
+ * @internal
+ *
+ * whether a method's final parameter is its job: typed `Job` (`PsychicJob`
+ * included), optional or not, with or without `| undefined` or `| null`. One
+ * typed `any` could be the job or not.
+ *
+ * Both `@Backgroundable` and the arguments of `background` and `schedule` are
+ * typed from this, so that they agree.
+ */
+export type FinalParameter<Args extends unknown[]> =
+  Required<Args> extends [...unknown[], infer Final]
+    ? 0 extends 1 & Final
+      ? 'any'
+      : [NonNullable<Final>] extends [never]
+        ? 'other'
+        : [NonNullable<Final>] extends [Job]
+          ? 'job'
+          : 'other'
+    : 'other'
+
+/**
+ * An optional final parameter does not match `[...infer Rest, unknown]`, so it
+ * stays. The caller can already leave it out.
+ */
+type OmitJobFromEndOfArguments<Original extends unknown[]> = Original extends [...infer Rest, unknown]
+  ? FinalParameter<Original> extends 'job'
+    ? Rest
     : Original
+  : Original
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type BackgroundableMethodArgs<MethodFunc> = MethodFunc extends (...args: any) => any

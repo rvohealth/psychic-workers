@@ -1,7 +1,7 @@
-import type { Job } from 'bullmq'
 import type { FunctionPropertyNames } from '../types/utils.js'
 import type BaseBackgroundedModel from './BaseBackgroundedModel.js'
 import type BaseBackgroundedService from './BaseBackgroundedService.js'
+import type { FinalParameter } from './BaseBackgroundedService.js'
 import type BaseScheduledService from './BaseScheduledService.js'
 import { markBackgroundable } from './helpers/backgroundableMarks.js'
 
@@ -118,7 +118,7 @@ type BackgroundableOrInstruction<Context, JobParam extends boolean> = Context ex
       : Context extends { name: keyof This }
         ? Context extends { name: ReservedName<This> }
           ? 'Rename this method. The class it extends already uses this name.'
-          : JobParamOrInstruction<FinalParameter<Method>, JobParam>
+          : JobParamOrInstruction<FinalParameter<Parameters<Method>>, JobParam>
         : 'Make this method public. A private or protected method cannot run in the background.'
     : 'Write this as a method, such as `async myMethod() {}`. A property or accessor cannot run in the background.'
 
@@ -153,19 +153,3 @@ type ReservedName<This> = This extends BaseBackgroundedModel
       : This extends Pick<typeof BaseBackgroundedService, 'prototype' | 'background'>
         ? FunctionPropertyNames<typeof BaseBackgroundedService>
         : never
-
-/**
- * what a method's final parameter is typed as. An optional one counts. One
- * typed `any` could be the job or not.
- */
-type FinalParameter<Method> = Method extends (...args: infer Args) => unknown
-  ? Required<Args> extends [...unknown[], infer Final]
-    ? 0 extends 1 & Final
-      ? 'any'
-      : [NonNullable<Final>] extends [never]
-        ? 'other'
-        : [NonNullable<Final>] extends [Job]
-          ? 'job'
-          : 'other'
-    : 'other'
-  : 'other'
