@@ -19,4 +19,4 @@ This package is developed and published with defenses against install-time suppl
 
 ## Publishing posture
 
-Releases are published **manually, from a maintainer's machine, gated by npm two-factor authentication** — there is no CI/token-based publish. This is a deliberate anti-worm choice: it keeps publishing credentials off CI (a prime target for self-propagating worms that harvest CI/CD secrets) and behind a human MFA prompt. npm provenance / OIDC publishing was evaluated and **deferred** for that reason — adopting it would relocate publishing into automated CI and trade the human MFA gate for a long-lived automated trust relationship. It remains a deliberate future decision, not a default.
+Releases are published to npm by a GitHub Actions workflow, [release.yml](./.github/workflows/release.yml), which runs when a GitHub release is published. It uses npm trusted publishing (OIDC), so no npm token is stored anywhere, and every release carries a signed provenance attestation. The workflow installs from the frozen lockfile and stops before publishing if the `package.json` version does not match the release tag. The steps are in [RELEASING.md](./RELEASING.md).
