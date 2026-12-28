@@ -10,6 +10,7 @@
   - Upgrade note: an app that calls `background.staticMethod`, `background.scheduledMethod` or `background.modelInstanceMethod` directly stops compiling, even if its class already extends a workers base class. Call `background`, `backgroundWith` or `schedule` on the class instead, or `background` or `backgroundWith` on the model instance.
   - Upgrade note: a job that such a call enqueued or scheduled for a class that extends no workers base class is refused by an upgraded worker, and ends in the failed set once its attempts are used. Make the class extend a workers base class in the same deploy, and keep its global name (for a service, its file path) unchanged, so that jobs already in Redis still find it.
   - Upgrade note: `schedule()` accepts the name of a method that a workers base class declares, such as `unschedule`, or an app's override of one. Every run of such a schedule now fails, while the schedule itself stays in Redis. Remove it with `unschedule`, then schedule a method of your own under another name.
+- maintenance: update Vite to 8.4.6, the first Vite 8 release that compiles standard decorators, so that this repository's specs can use them. Vite is only a development dependency here, so apps are not affected.
 
 ## 2.11.0
 
